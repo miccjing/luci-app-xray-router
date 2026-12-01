@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=exray
 PKG_VERSION:=2026.12.1
-PKG_RELEASE:=6
+PKG_RELEASE:=7
 PKG_LICENSE:=Apache-2.0
 PKG_BUILD_DEPENDS:=rust/host
 ifneq ($(EXRAY_PREBUILT),)
@@ -19,7 +19,7 @@ define Package/exray
   SECTION:=net
   CATEGORY:=Network
   TITLE:=exray proxy manager
-  DEPENDS:=+xray-rust +kmod-tun +kmod-sched-core +kmod-sched-bpf +uci +firewall4 +v2ray-geoip +v2ray-geosite
+  DEPENDS:=+xray-rust +kmod-sched-core +kmod-sched-bpf +uci +firewall4 +v2ray-geoip +v2ray-geosite
 endef
 
 define Package/exray/conffiles
@@ -58,7 +58,7 @@ endif
 define Package/exray/install
 	$(INSTALL_DIR) $(1)/usr/bin $(1)/etc/init.d $(1)/usr/lib/exray $(1)/etc/config $(1)/etc/uci-defaults
 	$(INSTALL_DIR) $(1)/usr/share/nftables.d
-	$(CP) ./files/nftables/chain-pre ./files/nftables/ruleset-post $(1)/usr/share/nftables.d/
+	$(CP) ./files/nftables/chain-pre $(1)/usr/share/nftables.d/
 	$(INSTALL_BIN) $(PKG_INSTALL_DIR)/bin/exray $(1)/usr/bin/
 	$(INSTALL_BIN) ./files/exray.init $(1)/etc/init.d/exray
 	$(INSTALL_CONF) ./files/exray.config $(1)/etc/config/exray

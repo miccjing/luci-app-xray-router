@@ -86,7 +86,7 @@ pub fn test() -> Result<()> {
         return Err("Xray rejected test node".into());
     }
     drop(listener);
-    let mut core: ManagedChild = crate::spawn_core(&temporary.0, false)?;
+    let mut core: ManagedChild = crate::spawn_core(&temporary.0)?;
     let mut ready = false;
     for _ in 0..30 {
         if core.try_wait()?.is_some() {

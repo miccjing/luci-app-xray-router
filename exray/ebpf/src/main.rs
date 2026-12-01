@@ -6,8 +6,8 @@ use abi::{FlowKey,FlowValue,ABI_VERSION};
 use aya_ebpf::{maps::LruPerCpuHashMap,helpers::bpf_ktime_get_ns};
 #[map]
 static FLOWS:LruPerCpuHashMap<FlowKey,FlowValue>=LruPerCpuHashMap::with_max_entries(8192,0);
-use aya_ebpf::{macros::{classifier, map}, maps::{Array, PerCpuArray}, programs::TcContext,
-    helpers::{bpf_redirect, bpf_sk_assign, bpf_sk_lookup_udp, bpf_sk_release, bpf_skc_lookup_tcp}, bindings::{bpf_sock, bpf_sock_tuple}};
+use aya_ebpf::{macros::{classifier, map}, maps::PerCpuArray, programs::TcContext,
+    helpers::{bpf_sk_assign, bpf_sk_lookup_udp, bpf_sk_release, bpf_skc_lookup_tcp}, bindings::{bpf_sock, bpf_sock_tuple}};
 use aya_ebpf::maps::{LpmTrie, lpm_trie::Key, HashMap,LruHashMap};
 #[map]
 static DNS4:LruHashMap<u32,u64>=LruHashMap::with_max_entries(32768,0);
@@ -28,8 +28,6 @@ static DIRECT6: LpmTrie<[u8;16],u32> = LpmTrie::with_max_entries(131072,0);
 #[map]
 static BLOCK6: LpmTrie<[u8;16],u32> = LpmTrie::with_max_entries(32768,0);
 
-#[map]
-static SOCKET_MODE: Array<u32> = Array::with_max_entries(1, 0);
 #[map]
 static IP_TCP4: LpmTrie<u32, u32> = LpmTrie::with_max_entries(131072, 1);
 #[map]
@@ -56,9 +54,9 @@ fn ordered_ip_direct(flow: &FlowKey, now: u64) -> bool {
 }
 
 #[map]
-static TARGET: Array<u32> = Array::with_max_entries(1, 0);
+static PROXY_FLOWS: LruHashMap<FlowKey, u64> = LruHashMap::with_max_entries(8192, 0);
 #[map]
-static COUNTERS: PerCpuArray<u64> = PerCpuArray::with_max_entries(6, 0);
+static COUNTERS: PerCpuArray<u64> = PerCpuArray::with_max_entries(7, 0);
 fn count(action: u32, length: u32) {
     unsafe {
         if let Some(v) = COUNTERS.get_ptr_mut(action * 2) { *v += 1; }
@@ -199,22 +197,38 @@ pub fn exray_ingress(ctx: TcContext) -> i32 {
             -1
         }
         1 => {
-            if SOCKET_MODE.get(0).copied() == Some(1) {
-                if key.as_ref().is_some_and(|key| assign_socket(&ctx, key)) {
-                    count(1, ctx.len());
-                    return 0;
-                }
+            if let Some(key) = key.as_ref().filter(|key| assign_socket(&ctx, key)) {
+                let _ = PROXY_FLOWS.insert(key, &now, 0);
+                count(1, ctx.len());
+                0
+            } else {
                 count(2, ctx.len());
-                return 2;
+                2
             }
-            let target = TARGET.get(0).copied().unwrap_or(0);
-            if target == 0 { count(2,ctx.len()); return 2; }
-            count(1, ctx.len());
-            unsafe { bpf_redirect(target, 0) as i32 }
         }
         _ => { count(2,ctx.len()); 2 }
     }
 }
+#[classifier]
+pub fn exray_egress(ctx: TcContext) -> i32 {
+    if let Some((mut key, _)) = flow_key(&ctx) {
+        core::mem::swap(&mut key.source, &mut key.destination);
+        core::mem::swap(&mut key.source_port, &mut key.destination_port);
+        if let Ok(mac) = ctx.load::<[u8; 6]>(0) {
+            key.mac = mac;
+            let now = unsafe { bpf_ktime_get_ns() };
+            let ttl = if key.protocol == 6 { 300_000_000_000 } else { 60_000_000_000 };
+            if unsafe { PROXY_FLOWS.get(&key).copied() }.is_some_and(|seen| now.saturating_sub(seen) < ttl) {
+                let _ = PROXY_FLOWS.insert(&key, &now, 0);
+                if let Some(bytes) = COUNTERS.get_ptr_mut(6) {
+                    unsafe { *bytes += ctx.len() as u64; }
+                }
+            }
+        }
+    }
+    -1
+}
+
 #[inline(always)]
 fn socket_lookup(ctx: &TcContext, tuple: &mut bpf_sock_tuple, len: u32, tcp: bool) -> *mut bpf_sock {
     unsafe {

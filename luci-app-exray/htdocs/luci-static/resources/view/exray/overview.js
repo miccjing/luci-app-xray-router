@@ -52,15 +52,6 @@ return view.extend({
 		option.default = option.enabled;
 		option.rmempty = false;
 
-		option = ebpf.option(form.ListValue, 'transparent_backend', _('Transparent proxy backend'));
-		option.value('xray-rust', 'TCX + xray-rust TUN');
-		option.value('rust-socket', 'TCX + xray-rust Socket');
-		option.default = 'xray-rust';
-		option.depends('ebpf_enabled', '1');
-		option.cfgvalue = function(id) {
-			return this.map.data.get(this.map.config, id, this.option) === 'rust-socket' ? 'rust-socket' : 'xray-rust';
-		};
-
 		option = ebpf.option(widgets.DeviceSelect, 'lan_interface', _('LAN interface'));
 		option.default = 'br-lan';
 		option.noaliases = true;
@@ -101,7 +92,6 @@ return view.extend({
 			geosite.textContent = dataStatus(state?.geosite_installed);
 			geoip.textContent = dataStatus(state?.geoip_installed);
 			ebpfState.textContent = !state ? _('Status unavailable') :
-				state.capture_backend === 'tcx-rust-tun' ? 'TCX + xray-rust TUN' :
 				state.capture_backend === 'tcx-xray-rust-socket' ? 'TCX + xray-rust Socket' :
 				state.ebpf_active ? _('接管中（后端未知）') : !state.ebpf_installed ? _('Not installed') :
 				state.ebpf_enabled ? _('未接管') : _('Disabled');
