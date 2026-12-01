@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=xray-rust
 PKG_VERSION:=0.10.1
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 PKG_SOURCE_PROTO:=git
 PKG_SOURCE_URL:=https://github.com/aimalygin/xray-rust.git
 PKG_SOURCE_VERSION:=de84fd94b9fd41d1b8bd0e692c43c33bbc6c1b15
