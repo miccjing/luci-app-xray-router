@@ -60,16 +60,12 @@ return view.extend({
 		};
 		poll.add(update, 5);
 		update();
-		const panel = content => E('div', {class: 'exray-traffic-panel'}, content);
+		const panel = content => E('div', {class: 'cbi-section-node exray-traffic-panel'}, content);
 		return E('div', {class: 'cbi-map exray-traffic'}, [
 			E('style', {}, `
 				.exray-traffic-panel {
-					background: var(--fm-bg, Canvas);
 					color: var(--fm-text, CanvasText);
-					border: 1px solid var(--fm-sep, #8885);
-					border-radius: 12px;
 					overflow-x: auto;
-					padding: 0.25rem 0.75rem;
 					margin-bottom: 1rem;
 				}
 				.exray-traffic-panel .table { margin: 0; }
