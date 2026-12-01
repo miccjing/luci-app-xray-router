@@ -39,8 +39,13 @@ fn rule(interface: &str) -> Result<String> {
     Ok(format!("{OWNER}insert rule inet fw4 forward iifname \"exray0\" oifname \"{interface}\" counter accept comment \"exray TUN return\"\n"))
 }
 impl Network {
-    pub fn install(interface: &str, dns_port: u16) -> Result<Self> {
-        let forward = rule(interface)?;
+    pub fn install(interface: &str, dns_port: u16, tun_return: bool) -> Result<Self> {
+        let forward = if tun_return {
+            rule(interface)?
+        } else {
+            rule(interface)?;
+            OWNER.to_owned()
+        };
         if dns_port == 53 { return Err("internal DNS port must differ from port 53".into()); }
         for path in INCLUDES {
             if fs::read(path).is_ok_and(|bytes| !bytes.starts_with(OWNER.as_bytes())) {

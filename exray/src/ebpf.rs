@@ -37,7 +37,7 @@ impl Engine {
             .unwrap_or_else(|_| "/usr/lib/exray/exray-ebpf.o".into());
         release()?;
         let engine = Self::attach_at(interface, &object, config)?;
-        crate::atomic("/var/run/exray/tcx-state.json", &serde_json::to_vec(&json!({"pid": std::process::id(), "backend": if crate::rust_backend() { "tcx-rust-tun" } else { "tcx" }}))?)?;
+        crate::atomic("/var/run/exray/tcx-state.json", &serde_json::to_vec(&json!({"pid": std::process::id(), "backend": if crate::rust_backend() { "tcx-rust-tun" } else if crate::socket_backend() { "tcx-xray-socket" } else { "tcx-xray-tun" }}))?)?;
         Ok(engine)
     }
     fn attach_at(interface: &str, object: &str, config: &Value) -> Result<Self> {
@@ -50,16 +50,17 @@ impl Engine {
         {
             return Err("invalid LAN interface".into());
         }
+        let socket_mode = crate::socket_backend();
         let tun = CString::new("exray0")?;
         let mut index = 0;
-        for _ in 0..50 {
+        for _ in 0..if socket_mode { 0 } else { 50 } {
             index = unsafe { libc::if_nametoindex(tun.as_ptr()) };
             if index != 0 {
                 break;
             }
             std::thread::sleep(Duration::from_millis(100));
         }
-        if index == 0 {
+        if !socket_mode && index == 0 {
             return Err("Xray TUN interface did not appear".into());
         }
         let mut bpf = Ebpf::load_file(object)?;
@@ -134,8 +135,13 @@ impl Engine {
         for address in ipv4 { map.insert(&Key::new(32, address), 1, 0)?; }
         let mut map = LpmTrie::<_, [u8; 16], u32>::try_from(bpf.map_mut("DIRECT6").ok_or("missing IPv6 trie")?)?;
         for address in ipv6 { map.insert(&Key::new(128, address), 1, 0)?; }
-        Array::<_, u32>::try_from(bpf.map_mut("TARGET").ok_or("missing TARGET map")?)?
-            .set(0, index, 0)?;
+        if socket_mode {
+            Array::<_, u32>::try_from(bpf.map_mut("SOCKET_MODE").ok_or("missing SOCKET_MODE map")?)?
+                .set(0, 1, 0)?;
+        } else {
+            Array::<_, u32>::try_from(bpf.map_mut("TARGET").ok_or("missing TARGET map")?)?
+                .set(0, index, 0)?;
+        }
         install_ip_direct(&mut bpf, config)?;
         let program: &mut SchedClassifier = bpf.program_mut("exray_ingress").ok_or("missing classifier")?.try_into()?;
         program.load()?;

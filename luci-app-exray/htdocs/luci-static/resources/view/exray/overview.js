@@ -54,6 +54,7 @@ return view.extend({
 
 		option = ebpf.option(form.ListValue, 'transparent_backend', _('Transparent proxy backend'));
 		option.value('tun', 'TCX + Xray TUN');
+		option.value('socket', 'TCX + Xray Socket（实验）');
 		option.value('xray-rust', 'TCX + xray-rust TUN');
 		option.default = 'tun';
 		option.depends('ebpf_enabled', '1');
@@ -77,7 +78,7 @@ return view.extend({
 			option.default = initial;
 			option.datatype = datatype;
 			if (key === 'mtu') {
-				option.depends({ transparent_backend: 'xray-rust', '!reverse': true });
+				option.depends('transparent_backend', 'tun');
 				option.retain = true;
 			}
 		}

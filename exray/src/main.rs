@@ -57,6 +57,9 @@ impl Drop for ManagedChild {
 fn rust_backend() -> bool {
     get("main.ebpf_enabled") == "1" && get("main.transparent_backend") == "xray-rust"
 }
+pub(crate) fn socket_backend() -> bool {
+    get("main.ebpf_enabled") == "1" && get("main.transparent_backend") == "socket"
+}
 fn tun_mtu() -> Result<u16> {
     let mtu = number("main.mtu", 1500)?;
     if !(1280..=9000).contains(&mtu) {
@@ -330,14 +333,27 @@ fn config(scheduled: Option<&str>) -> Result<Value> {
             "settings":{"auth":"noauth","udp":true}}));
     }
     if get("main.ebpf_enabled") == "1" {
-        let mut inbound = json!({
-            "tag":"tun", "protocol":"tun",
-            "sniffing":{"enabled":true,"destOverride":["http","tls","quic"],"routeOnly":true}
-        });
-        if !rust_backend() {
-            inbound["settings"] = json!({"name":"exray0","mtu":tun_mtu()?});
+        if socket_backend() {
+            for (tag, listen) in [("transparent4", "0.0.0.0"), ("transparent6", "::")] {
+                let v6only = tag == "transparent6";
+                inbounds.push(json!({
+                    "tag":tag, "listen":listen, "port":12345,
+                    "protocol":"dokodemo-door",
+                    "settings":{"network":"tcp,udp","followRedirect":true},
+                    "streamSettings":{"sockopt":{"tproxy":"tproxy","v6only":v6only}},
+                    "sniffing":{"enabled":true,"destOverride":["http","tls","quic"],"routeOnly":true}
+                }));
+            }
+        } else {
+            let mut inbound = json!({
+                "tag":"tun", "protocol":"tun",
+                "sniffing":{"enabled":true,"destOverride":["http","tls","quic"],"routeOnly":true}
+            });
+            if !rust_backend() {
+                inbound["settings"] = json!({"name":"exray0","mtu":tun_mtu()?});
+            }
+            inbounds.push(inbound);
         }
-        inbounds.push(inbound);
     }
     if dns_active() {
         inbounds.push(json!({"tag":"dns-proxy","listen":"127.0.0.1","port":dns_proxy_port()?,
@@ -524,7 +540,7 @@ fn atomic(path: &str, bytes: &[u8]) -> Result<()> {
     result
 }
 fn validated_candidate(scheduled: Option<&str>) -> Result<String> {
-    if get("main.ebpf_enabled") == "1" && !std::path::Path::new("/dev/net/tun").exists() {
+    if get("main.ebpf_enabled") == "1" && !socket_backend() && !std::path::Path::new("/dev/net/tun").exists() {
         return Err("TUN device missing: install and load the matching kmod-tun package".into());
     }
     if dns_active() {
@@ -596,6 +612,14 @@ fn wait_for_core(child: &mut ManagedChild, listener: std::net::SocketAddr) -> Re
     }
     Err("Xray readiness listener did not become ready".into())
 }
+fn wait_for_transparent_socket(child: &mut ManagedChild) -> Result<()> {
+    if socket_backend() {
+        wait_for_core(child, ([127, 0, 0, 1], 12345).into())?;
+        wait_for_core(child, (std::net::Ipv6Addr::LOCALHOST, 12345).into())?;
+    }
+    Ok(())
+}
+
 
 fn attach_capture(path: &str) -> Result<Option<ebpf::Engine>> {
     if get("main.ebpf_enabled") != "1" {
@@ -610,6 +634,7 @@ fn launch_replacement(path: &str, listener: std::net::SocketAddr)
 {
     let mut child = spawn_core(path)?;
     wait_for_core(&mut child, listener)?;
+    wait_for_transparent_socket(&mut child)?;
     let engine = attach_capture(path)?;
     Ok((child, engine))
 }
@@ -677,8 +702,10 @@ fn run() -> Result<()> {
     let ready_port = if rust_backend() { dns_proxy_port()? } else { api_port };
     let api = std::net::SocketAddr::from(([127, 0, 0, 1], ready_port));
     wait_for_core(&mut child, api)?;
+    wait_for_transparent_socket(&mut child)?;
     let mut network = if get("main.ebpf_enabled") == "1" {
-        Some(network::Network::install(&get("main.lan_interface"), number("main.dns_port", 1053)?)?)
+        Some(network::Network::install(&get("main.lan_interface"),
+            number("main.dns_port", 1053)?, !socket_backend())?)
     } else { None };
     let mut engine = attach_capture(&path)?;
     recovery.commit()?;
@@ -687,6 +714,8 @@ fn run() -> Result<()> {
     let mut previous: Option<(std::time::Instant, u64, u64)> = None;
     system::event_detail("service_started", if rust_backend() {
         "TCX + xray-rust TUN"
+    } else if socket_backend() {
+        "TCX + Xray Socket"
     } else if engine.is_some() {
         "TCX + Xray TUN"
     } else {
