@@ -4,6 +4,28 @@
 'require poll';
 'require dom';
 const query = rpc.declare({object: 'luci.exray', method: 'statistics', expect: {'': {}}});
+const number = new Intl.NumberFormat(undefined, {maximumFractionDigits: 2});
+
+function formatQuantity(value, unit) {
+	if (typeof value !== 'number' || !Number.isFinite(value))
+		return '—';
+
+	return _('%s %s').format(number.format(value), unit);
+}
+
+function formatTraffic(value, rate) {
+	if (typeof value !== 'number' || !Number.isFinite(value))
+		return '—';
+
+	const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'];
+	let index = 0;
+	while (value >= 1024 && index < units.length - 1) {
+		value /= 1024;
+		index++;
+	}
+	return formatQuantity(value, units[index] + (rate ? '/s' : ''));
+}
+
 return view.extend({
 	render() {
 		const table = E('table', {class: 'table'});
@@ -20,24 +42,51 @@ return view.extend({
 		const update = async () => {
 			const data = await L.resolveDefault(query(), {});
 			dom.content(table, Object.entries(fields).map(([key, label]) =>
-				E('tr', {class: 'tr'}, [E('th', {class: 'th'}, label),
-					E('td', {class: 'td'}, data[key] == null ? '—' : String(data[key]))])));
+				E('tr', {class: 'tr'}, [E('th', {class: 'th', scope: 'row'}, label),
+					E('td', {class: 'td'}, key.includes('_bytes') ? formatTraffic(data[key], key.endsWith('_per_second')) :
+						formatQuantity(data[key], key.endsWith('_packets') ? _('包') : _('次')))])));
 			const header = [_('规则'), _('DNS 上游'), _('出口'), _('查询'), _('超时'), _('通信错误'),
 				_('无效响应'), _('最近响应码'), _('最近耗时')];
 			const paths = Array.isArray(data.dns_paths) ? data.dns_paths : [];
 			dom.content(dnsPaths, [
 				E('thead', {}, E('tr', {class:'tr'}, header.map(label => E('th', {class:'th', scope:'col'}, label)))),
 				E('tbody', {}, paths.length ? paths.map(path => E('tr', {class:'tr'},
-					[path.rule ?? '—', path.upstream, path.exit, path.requests, path.timeouts, path.upstream_errors,
-						path.invalid_responses, path.last_response_code || '—', path.last_ms + ' ms']
+					[path.rule ?? '—', path.upstream, path.exit, formatQuantity(path.requests, _('次')), formatQuantity(path.timeouts, _('次')),
+						formatQuantity(path.upstream_errors, _('次')), formatQuantity(path.invalid_responses, _('次')),
+						path.last_response_code || '—', formatQuantity(path.last_ms, 'ms')]
 						.map(value => E('td', {class:'td'}, String(value)))))
 					: E('tr', {class:'tr'}, E('td', {class:'td', colspan:header.length}, _('暂无 DNS 上游请求记录'))))
 			]);
 		};
 		poll.add(update, 5);
 		update();
-		return E('div', {class: 'cbi-map'}, [E('h2', {}, _('Statistics')),
-			E('p', {}, _('Counters cover intercepted LAN ingress traffic since service start. They do not include return traffic.')), table, E('h3', {}, _('DNS 上游诊断')), dnsPaths]);
+		const panel = content => E('div', {class: 'exray-traffic-panel'}, content);
+		return E('div', {class: 'cbi-map exray-traffic'}, [
+			E('style', {}, `
+				.exray-traffic-panel {
+					background: var(--fm-bg, Canvas);
+					color: var(--fm-text, CanvasText);
+					border: 1px solid var(--fm-sep, #8885);
+					border-radius: 12px;
+					overflow-x: auto;
+					padding: 0.25rem 0.75rem;
+					margin-bottom: 1rem;
+				}
+				.exray-traffic-panel .table { margin: 0; }
+				.exray-traffic-panel .table :is(.th, .td) {
+					color: inherit;
+					opacity: 1;
+					text-transform: none;
+					letter-spacing: normal;
+					font-size: inherit;
+				}
+				.exray-traffic-panel th[scope="row"] { font-weight: 500; }
+				.exray-traffic-panel .td { font-variant-numeric: tabular-nums; }
+			`),
+			E('h2', {}, _('Statistics')),
+			E('p', {}, _('代理流量按接管的 LAN 连接统计，包含上传和下载。')),
+			panel(table), E('h3', {}, _('DNS 上游诊断')), panel(dnsPaths)
+		]);
 	},
 	handleSave: null, handleSaveApply: null, handleReset: null
 });

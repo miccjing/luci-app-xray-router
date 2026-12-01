@@ -100,7 +100,10 @@ return view.extend({
 		poll.add(() => L.resolveDefault(status(), null).then(renderStatus), 10);
 
 		const row = (label, value) => E('tr', { class: 'tr' }, [
-			E('th', { class: 'th', scope: 'row' }, label),
+			E('th', {
+				class: 'th', scope: 'row',
+				style: 'color:var(--fm-text, CanvasText); opacity:1; text-transform:none; letter-spacing:normal; font-size:inherit'
+			}, label),
 			E('td', { class: 'td' }, value)
 		]);
 		return E('div', {}, [E('h2', {}, _('exray overview')),
