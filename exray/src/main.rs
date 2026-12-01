@@ -1,4 +1,5 @@
 mod dns_maps;
+mod socket_policy;
 use serde_json::{json, Value};
 mod abi;
 mod bootstrap;
@@ -707,6 +708,11 @@ fn run() -> Result<()> {
         Some(network::Network::install(&get("main.lan_interface"),
             number("main.dns_port", 1053)?, !socket_backend())?)
     } else { None };
+    let _socket_routes = if socket_backend() {
+        Some(socket_policy::SocketRoutes::install(&runtime)?)
+    } else {
+        None
+    };
     let mut engine = attach_capture(&path)?;
     recovery.commit()?;
     let mut ready = Some(active_state(scheduled.as_deref())?);
