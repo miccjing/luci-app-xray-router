@@ -2,11 +2,11 @@
 include $(TOPDIR)/rules.mk
 
 PKG_VERSION:=2026.12.1
-PKG_RELEASE:=7
+PKG_RELEASE:=8
 PKG_LICENSE:=Apache-2.0
 
 LUCI_TITLE:=LuCI support for exray
-LUCI_DEPENDS:=+luci-base +rpcd +jsonfilter +exray
+LUCI_DEPENDS:=+luci-base +jsonfilter +exray
 LUCI_PKGARCH:=all
 
 define Build/Prepare/luci-app-exray
