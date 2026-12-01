@@ -52,13 +52,6 @@ return view.extend({
 		option.default = option.enabled;
 		option.rmempty = false;
 
-		option = ebpf.option(form.ListValue, 'transparent_backend', _('Transparent proxy backend'));
-		option.value('tun', 'TCX + Xray TUN');
-		option.value('socket', 'TCX + Xray Socket（实验）');
-		option.value('xray-rust', 'TCX + xray-rust TUN');
-		option.default = 'tun';
-		option.depends('ebpf_enabled', '1');
-
 		option = ebpf.option(widgets.DeviceSelect, 'lan_interface', _('LAN interface'));
 		option.default = 'br-lan';
 		option.noaliases = true;
@@ -70,17 +63,12 @@ return view.extend({
 			return node;
 		};
 		for (const [key, label, initial, datatype] of [
-			['api_port', _('Local Xray API port'), '10809', 'port'],
-			['mtu', _('TUN MTU'), '1500', 'range(1280,9000)'],
 			['socket_mark', _('Outbound socket mark (decimal)'), '0', 'uinteger']
 		]) {
 			option = xraySettings.option(form.Value, key, label);
 			option.default = initial;
 			option.datatype = datatype;
-			if (key === 'mtu') {
-				option.depends('transparent_backend', 'tun');
-				option.retain = true;
-			}
+
 		}
 		option = xraySettings.option(form.ListValue, 'loglevel', _('Xray log level'));
 		for (const [key, label] of [['warning', _('Warning')], ['error', _('Error')],
@@ -104,9 +92,7 @@ return view.extend({
 			geosite.textContent = dataStatus(state?.geosite_installed);
 			geoip.textContent = dataStatus(state?.geoip_installed);
 			ebpfState.textContent = !state ? _('Status unavailable') :
-				state.capture_backend === 'tcx-rust-tun' ? 'TCX + xray-rust TUN' :
-				state.capture_backend === 'tcx' ? _('TCX + Xray TUN 接管中') :
-				state.capture_backend === 'tun' ? _('Xray TUN 接管中') :
+				state.capture_backend === 'tcx-xray-rust-socket' ? 'TCX + xray-rust Socket' :
 				state.ebpf_active ? _('接管中（后端未知）') : !state.ebpf_installed ? _('Not installed') :
 				state.ebpf_enabled ? _('未接管') : _('Disabled');
 		};
@@ -143,7 +129,7 @@ return view.extend({
 			E('div', { class: 'cbi-section' }, [
 				E('table', { class: 'table' }, [
 					row(_('exray service'), service),
-					row(_('Xray Core'), xray),
+					row('xray-rust', xray),
 					row('GeoSite', geosite),
 					row('GeoIP', geoip),
 					row(_('eBPF 接管'), ebpfState),

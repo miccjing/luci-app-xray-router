@@ -16,9 +16,7 @@ mod recovery;
 mod routing;
 mod subscription;
 mod system;
-mod rust_tun;
 mod ip_direct;
-mod xray_api;
 use std::{
     env, fs,
     io::{self, Write},
@@ -55,48 +53,20 @@ impl Drop for ManagedChild {
         }
     }
 }
-fn rust_backend() -> bool {
-    get("main.ebpf_enabled") == "1" && get("main.transparent_backend") == "xray-rust"
+fn socket_backend() -> bool {
+    get("main.ebpf_enabled") == "1"
 }
-pub(crate) fn socket_backend() -> bool {
-    get("main.ebpf_enabled") == "1" && get("main.transparent_backend") == "socket"
-}
-fn tun_mtu() -> Result<u16> {
-    let mtu = number("main.mtu", 1500)?;
-    if !(1280..=9000).contains(&mtu) {
-        return Err("TUN MTU must be 1280 through 9000".into());
-    }
-    Ok(mtu)
-}
-fn service_core_command() -> Command {
-    if rust_backend() {
-        let mut command = Command::new("/usr/bin/xray-rust");
-        command.current_dir("/usr/share/v2ray");
-        command
-    } else {
-        xray_command()
-    }
-}
+
 fn xray_command() -> Command {
-    let mut command = Command::new("/usr/bin/xray");
-    if env::var_os("XRAY_LOCATION_ASSET").is_none() {
-        command.env("XRAY_LOCATION_ASSET", "/usr/share/v2ray");
-    }
+    let mut command = Command::new("/usr/bin/xray-rust");
+    command.current_dir("/usr/share/v2ray");
     command
 }
 
 fn spawn_core(path: &str) -> Result<ManagedChild> {
     use std::os::unix::process::CommandExt;
     let parent = unsafe { libc::getpid() };
-    use std::os::fd::AsRawFd;
-    let tun = if rust_backend() { Some(rust_tun::open()?) } else { None };
-    let tun_fd = tun.as_ref().map(AsRawFd::as_raw_fd);
-    let mut core = service_core_command();
-    if let Some(fd) = tun_fd {
-        core.env("XRAY_TUN_FD", fd.to_string())
-            .env("XRAY_TUN_FD_PACKET_FORMAT", "raw-ip")
-            .env("XRAY_TUN_FD_CLOSE_POLICY", "owned");
-    }
+    let mut core = xray_command();
     let (stdout, stderr, log_worker) = system::capture_core_logs()?;
     core.args(["run", "-config", path])
         .stdin(Stdio::null())
@@ -106,11 +76,6 @@ fn spawn_core(path: &str) -> Result<ManagedChild> {
         core.pre_exec(move || {
             if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM) < 0 {
                 return Err(io::Error::last_os_error());
-            }
-            if let Some(fd) = tun_fd {
-                if libc::fcntl(fd, libc::F_SETFD, 0) < 0 {
-                    return Err(io::Error::last_os_error());
-                }
             }
             if libc::getppid() != parent {
                 libc::_exit(1);
@@ -213,7 +178,7 @@ fn dns_active() -> bool {
     !sections("dns_rule").is_empty() || get("main.dns_enabled") == "1" || get("main.ebpf_enabled") == "1"
 }
 fn dns_proxy_port() -> Result<u16> {
-    let used = [number("main.socks_port",10808)?, number("main.api_port",10809)?, number("main.dns_port",1053)?];
+    let used = [number("main.socks_port",10808)?, number("main.dns_port",1053)?];
     Ok((10810..=10813).find(|p| !used.contains(p)).unwrap())
 }
 fn rule_exit(section: &str, kind: &str, key: &str) -> String {
@@ -224,7 +189,7 @@ fn rule_exit(section: &str, kind: &str, key: &str) -> String {
         .map(|id| get(&format!("{id}.{key}"))).unwrap_or_default()
 }
 fn dns_node_ports() -> Result<std::collections::BTreeMap<String,u16>> {
-    let reserved = [number("main.socks_port",10808)?, number("main.api_port",10809)?, number("main.dns_port",1053)?, dns_proxy_port()?, 12345];
+    let reserved = [number("main.socks_port",10808)?, number("main.dns_port",1053)?, dns_proxy_port()?, 12345];
     let mut ports = (10814..=u16::MAX).filter(|p| !reserved.contains(p));
     let mut nodes = std::collections::BTreeMap::new();
     for section in sections("dns_rule") {
@@ -334,32 +299,18 @@ fn config(scheduled: Option<&str>) -> Result<Value> {
             "settings":{"auth":"noauth","udp":true}}));
     }
     if get("main.ebpf_enabled") == "1" {
-        if socket_backend() {
-            for (tag, listen) in [("transparent4", "0.0.0.0"), ("transparent6", "::")] {
-                let v6only = tag == "transparent6";
-                inbounds.push(json!({
-                    "tag":tag, "listen":listen, "port":12345,
-                    "protocol":"dokodemo-door",
-                    "settings":{"network":"tcp,udp","followRedirect":true},
-                    "streamSettings":{"sockopt":{"tproxy":"tproxy","v6only":v6only}},
-                    "sniffing":{"enabled":true,"destOverride":["http","tls","quic"],"routeOnly":true}
-                }));
-            }
-        } else {
-            let mut inbound = json!({
-                "tag":"tun", "protocol":"tun",
+        for (tag, listen) in [("transparent4", "0.0.0.0"), ("transparent6", "::")] {
+            inbounds.push(json!({
+                "tag":tag, "listen":listen, "port":12345,
+                "protocol":"dokodemo-door",
+                "settings":{"network":"tcp,udp","followRedirect":true},
+                "streamSettings":{"sockopt":{"tproxy":"tproxy"}},
                 "sniffing":{"enabled":true,"destOverride":["http","tls","quic"],"routeOnly":true}
-            });
-            if !rust_backend() {
-                inbound["settings"] = json!({"name":"exray0","mtu":tun_mtu()?});
-            }
-            inbounds.push(inbound);
+            }));
         }
     }
-    if dns_active() {
-        inbounds.push(json!({"tag":"dns-proxy","listen":"127.0.0.1","port":dns_proxy_port()?,
-            "protocol":"socks","settings":{"auth":"noauth","udp":true}}));
-    }
+    inbounds.push(json!({"tag":"dns-proxy","listen":"127.0.0.1","port":dns_proxy_port()?,
+        "protocol":"socks","settings":{"auth":"noauth","udp":true}}));
     let mut routes = std::collections::BTreeMap::new();
     let mut rules = vec![];
     for section in sections("rule") {
@@ -418,31 +369,6 @@ fn config(scheduled: Option<&str>) -> Result<Value> {
             {"tag":"block","protocol":"blackhole"}],
         "routing":{"domainStrategy":"AsIs","rules":rules}});
     generated["outbounds"].as_array_mut().unwrap().extend(routes.into_values());
-    let api_port = number("main.api_port", 10809)?;
-    if api_port == number("main.socks_port", 10808)? || api_port == number("main.dns_port", 1053)? {
-        return Err("API, DNS and SOCKS ports must be distinct".into());
-    }
-    if !rust_backend() {
-        generated["api"] = json!({"tag":"api","services":["StatsService"]});
-        generated["stats"] = json!({});
-        generated["policy"] =
-            json!({"system":{"statsOutboundUplink":true,"statsOutboundDownlink":true}});
-        generated["inbounds"]
-            .as_array_mut()
-            .ok_or("invalid inbounds")?
-            .push(json!({"tag":"api-in","listen":"127.0.0.1","port":api_port,
-                "protocol":"dokodemo-door","settings":{"address":"127.0.0.1"}}));
-        generated["routing"]["rules"]
-            .as_array_mut()
-            .ok_or("invalid rules")?
-            .insert(
-                0,
-                json!({"type":"field","inboundTag":["api-in"],"outboundTag":"api"}),
-            );
-    }
-    if !rust_backend() {
-        generated["log"]["access"] = json!("none");
-    }
     let level = get("main.loglevel");
     if !level.is_empty() {
         if !["debug", "info", "warning", "error", "none"].contains(&level.as_str()) {
@@ -513,7 +439,7 @@ fn config(scheduled: Option<&str>) -> Result<Value> {
         } else {
             json!({"type":"field","inboundTag":["dns-proxy"],"balancerTag":"selected_group"})
         };
-        generated["routing"]["rules"].as_array_mut().unwrap().insert(usize::from(!rust_backend()), forced);
+        generated["routing"]["rules"].as_array_mut().unwrap().insert(0, forced);
     }
     Ok(generated)
 }
@@ -541,9 +467,6 @@ fn atomic(path: &str, bytes: &[u8]) -> Result<()> {
     result
 }
 fn validated_candidate(scheduled: Option<&str>) -> Result<String> {
-    if get("main.ebpf_enabled") == "1" && !socket_backend() && !std::path::Path::new("/dev/net/tun").exists() {
-        return Err("TUN device missing: install and load the matching kmod-tun package".into());
-    }
     if dns_active() {
         dns::check_rules()?;
         if number("main.dns_port", 1053)? == number("main.socks_port", 10808)? {
@@ -554,13 +477,8 @@ fn validated_candidate(scheduled: Option<&str>) -> Result<String> {
     fs::set_permissions(RUN, fs::Permissions::from_mode(0o700))?;
     let candidate = format!("{RUN}/candidate-{}.json", std::process::id());
     atomic(&candidate, &serde_json::to_vec_pretty(&config(scheduled)?)?)?;
-    let mut validator = service_core_command();
-    if rust_backend() {
-        validator.args(["config", "check", "--config", &candidate]);
-    } else {
-        validator.args(["run", "-test", "-config", &candidate]);
-    }
-    let status = validator.stdout(Stdio::null()).status();
+    let status = xray_command().args(["config", "check", "--config", &candidate])
+        .stdout(Stdio::null()).status();
     match status {
         Ok(status) if status.success() => Ok(candidate),
         failure => {
@@ -699,14 +617,12 @@ fn run() -> Result<()> {
     };
     let _ = fs::remove_file(format!("{RUN}/connections.json"));
     let mut tick = 0u64;
-    let api_port = number("main.api_port", 10809)?;
-    let ready_port = if rust_backend() { dns_proxy_port()? } else { api_port };
-    let api = std::net::SocketAddr::from(([127, 0, 0, 1], ready_port));
+    let api = std::net::SocketAddr::from(([127, 0, 0, 1], dns_proxy_port()?));
     wait_for_core(&mut child, api)?;
     wait_for_transparent_socket(&mut child)?;
     let mut network = if get("main.ebpf_enabled") == "1" {
         Some(network::Network::install(&get("main.lan_interface"),
-            number("main.dns_port", 1053)?, !socket_backend())?)
+            number("main.dns_port", 1053)?, false)?)
     } else { None };
     let _socket_routes = if socket_backend() {
         Some(socket_policy::SocketRoutes::install(&runtime)?)
@@ -717,15 +633,10 @@ fn run() -> Result<()> {
     recovery.commit()?;
     let mut ready = Some(active_state(scheduled.as_deref())?);
     let mut next_schedule_check = std::time::Instant::now() + Duration::from_secs(15);
-    let mut previous: Option<(std::time::Instant, u64, u64)> = None;
-    system::event_detail("service_started", if rust_backend() {
-        "TCX + xray-rust TUN"
-    } else if socket_backend() {
-        "TCX + Xray Socket"
-    } else if engine.is_some() {
-        "TCX + Xray TUN"
+    system::event_detail("service_started", if engine.is_some() {
+        "TCX + xray-rust Socket"
     } else {
-        "Xray Core"
+        "xray-rust"
     });
     while !stop.load(Ordering::Relaxed) {
         if child.try_wait()?.is_some() {
@@ -773,7 +684,6 @@ fn run() -> Result<()> {
                             next_schedule_check += Duration::from_secs(45);
                         }
                     }
-                    previous = None;
                     ready = Some(active_state(scheduled.as_deref())?);
                 }
                 Ok(None) => {}
@@ -794,31 +704,6 @@ fn run() -> Result<()> {
             stats["dns_queries"] = json!(dns::QUERIES.load(Ordering::Relaxed));
             stats["dns_failures"] = json!(dns::FAILURES.load(Ordering::Relaxed));
             stats["dns_cache_hits"] = json!(dns::CACHE_HITS.load(Ordering::Relaxed));
-            if let Some(counters) = (!rust_backend()).then(|| runtime.block_on(xray_api::statistics(api_port)).ok()).flatten() {
-                let mut upload = 0u64;
-                let mut download = 0u64;
-                if let Some(nodes) = counters.as_object() {
-                    for (tag, node) in nodes {
-                        if tag == "proxy" || tag.starts_with("group_node_") {
-                            upload = upload.saturating_add(node["uplink"].as_u64().unwrap_or(0));
-                            download =
-                                download.saturating_add(node["downlink"].as_u64().unwrap_or(0));
-                        }
-                    }
-                }
-                let now = std::time::Instant::now();
-                if let Some((time, up, down)) = previous {
-                    let elapsed = now.duration_since(time).as_secs_f64().max(0.001);
-                    stats["proxy_upload_bytes_per_second"] =
-                        json!((upload.saturating_sub(up) as f64 / elapsed) as u64);
-                    stats["proxy_download_bytes_per_second"] =
-                        json!((download.saturating_sub(down) as f64 / elapsed) as u64);
-                }
-                previous = Some((now, upload, download));
-                stats["proxy_upload_bytes"] = json!(upload);
-                stats["proxy_download_bytes"] = json!(download);
-                stats["xray_outbounds"] = counters;
-            }
             let _ = atomic(
                 &format!("{RUN}/statistics.json"),
                 &serde_json::to_vec(&stats)?,

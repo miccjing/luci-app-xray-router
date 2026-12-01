@@ -20,7 +20,7 @@ case "$1:$2" in
 		core_running=false
 		ready=false
 		if [ -n "$pid" ]; then
-			for child in $(pidof xray xray-rust); do
+			for child in $(pidof xray-rust); do
 				if [ "$(awk '$1 == "PPid:" { print $2 }' "/proc/$child/status" 2>/dev/null)" = "$pid" ]; then
 					core_running=true
 					break
@@ -41,10 +41,8 @@ case "$1:$2" in
 			tcx_pid=$(jsonfilter -i /var/run/exray/tcx-state.json -e '@.pid' 2>/dev/null)
 			if [ "$tcx_pid" = "$pid" ]; then
 			    tcx_backend=$(jsonfilter -i /var/run/exray/tcx-state.json -e '@.backend' 2>/dev/null)
-			    if [ "$tcx_backend" = tcx-rust-tun ] && [ -d /sys/class/net/exray0 ]; then
-			        capture_backend=tcx-rust-tun
-			    elif [ -d /sys/class/net/exray0 ]; then
-			        capture_backend=tcx
+			    if [ "$tcx_backend" = tcx-xray-rust-socket ]; then
+			        capture_backend=tcx-xray-rust-socket
 			    fi
 			fi
 		fi
@@ -52,7 +50,7 @@ case "$1:$2" in
 			"$(boolean test -x /usr/bin/exray)" \
 			"$(boolean test -n "$service")" \
 			"$(printf '%s\n' "$running" | boolean grep -qx true)" "$ready" \
-			"$(boolean test -x /usr/bin/xray)" "$core_running" \
+			"$(boolean test -x /usr/bin/xray-rust)" "$core_running" \
 			"$(boolean test -s /usr/share/v2ray/geosite.dat)" \
 			"$(boolean test -s /usr/share/v2ray/geoip.dat)" \
 			"$(boolean test -s /usr/lib/exray/exray-ebpf.o)" \

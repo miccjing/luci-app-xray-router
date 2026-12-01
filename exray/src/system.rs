@@ -122,7 +122,7 @@ pub fn diagnostics() -> Value {
     json!({"architecture":std::env::consts::ARCH,
         "kernel":fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default().trim(),
         "btf":available("/sys/kernel/btf/vmlinux"),"tun":available("/dev/net/tun"),
-        "xray":available("/usr/bin/xray"),"ebpf_object":available("/usr/lib/exray/exray-ebpf.o"),
+        "xray":available("/usr/bin/xray-rust"),"ebpf_object":available("/usr/lib/exray/exray-ebpf.o"),
         "interfaces":interfaces,
         "flow_offloading":crate::command("uci",&["-q","get","firewall.@defaults[0].flow_offloading"]).unwrap_or_default().trim(),
         "hardware_flow_offloading":crate::command("uci",&["-q","get","firewall.@defaults[0].flow_offloading_hw"]).unwrap_or_default().trim(),

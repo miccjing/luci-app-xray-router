@@ -169,7 +169,7 @@ pub fn validate(nodes: &[Value]) -> Result<()> {
         .collect();
     crate::atomic(&path, &serde_json::to_vec(&json!({"outbounds":tagged}))?)?;
     let result = crate::xray_command()
-        .args(["run", "-test", "-config", &path])
+        .args(["config", "check", "--config", &path])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status();

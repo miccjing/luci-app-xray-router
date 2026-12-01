@@ -54,6 +54,11 @@ impl Network {
         }
         let redirect = format!("{OWNER}iifname \"{interface}\" meta l4proto {{ tcp, udp }} th dport 53 redirect to :{dns_port}\n");
         let input = format!("{OWNER}iifname \"{interface}\" ct status dnat meta l4proto {{ tcp, udp }} th dport {dns_port} accept\niifname != \"lo\" meta l4proto {{ tcp, udp }} th dport {dns_port} drop\n");
+        let input = if tun_return {
+            input
+        } else {
+            format!("{input}iifname != \"lo\" meta mark & 0x20000000 == 0 meta l4proto {{ tcp, udp }} th dport 12345 drop\n")
+        };
         let guard = Self { keep_on_failure: false };
         let includes = [(DNS_REDIRECT, redirect), (DNS_INPUT, input), (FILE, forward)];
         for (path, content) in includes {

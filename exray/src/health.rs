@@ -78,7 +78,7 @@ pub fn test() -> Result<()> {
         "outbounds":[outbound]}))?,
     )?;
     let status = crate::xray_command()
-        .args(["run", "-test", "-config", &temporary.0])
+        .args(["config", "check", "--config", &temporary.0])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()?;
