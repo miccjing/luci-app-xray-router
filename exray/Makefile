@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=exray
 PKG_VERSION:=2026.12.1
-PKG_RELEASE:=5
+PKG_RELEASE:=6
 PKG_LICENSE:=Apache-2.0
 PKG_BUILD_DEPENDS:=rust/host
 ifneq ($(EXRAY_PREBUILT),)
@@ -19,7 +19,7 @@ define Package/exray
   SECTION:=net
   CATEGORY:=Network
   TITLE:=exray proxy manager
-  DEPENDS:=+xray-rust +kmod-sched-core +kmod-sched-bpf +uci +firewall4 +v2ray-geoip +v2ray-geosite
+  DEPENDS:=+xray-rust +kmod-tun +kmod-sched-core +kmod-sched-bpf +uci +firewall4 +v2ray-geoip +v2ray-geosite
 endef
 
 define Package/exray/conffiles
