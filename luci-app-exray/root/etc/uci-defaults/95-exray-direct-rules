@@ -1,0 +1,24 @@
+#!/bin/sh
+# Seed the visual rule list only on its first installation.
+uci -q get exray.main >/dev/null || exit 1
+[ "$(uci -q get exray.main.direct_rules_initialized)" = 1 ] && exit 0
+# Leave existing policies and any pending user edits intact.
+[ -z "$(uci changes exray)" ] || exit 1
+if ! uci -q get 'exray.@rule[0]' >/dev/null; then
+	case "$(uci -q get exray.main.rules)" in
+		''|'[]')
+			uci -q delete exray.main.rules
+			add_direct_rule() {
+				local id
+				id=$(uci add exray rule) &&
+					uci set "exray.$id.label=$1" &&
+					uci add_list "exray.$id.$2=$3" &&
+					uci set "exray.$id.action=direct"
+			}
+			add_direct_rule '私有 IP' ip geoip:private &&
+				add_direct_rule '国内 IP' ip geoip:cn &&
+				add_direct_rule '国内域名' domain geosite:cn || { uci revert exray; exit 1; }
+			;;
+	esac
+fi
+uci set exray.main.direct_rules_initialized=1 && uci commit exray

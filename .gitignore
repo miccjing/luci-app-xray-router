@@ -1,0 +1,6 @@
+exray/target/
+exray/ebpf/target/
+*.log
+*.apk
+*.ipk
+.DS_Store

@@ -1,0 +1,96 @@
+#!/bin/sh
+changed=0
+default_option() {
+	if ! uci -q get "exray.main.$1" >/dev/null; then
+		uci set "exray.main.$1=$2"
+		changed=1
+	fi
+}
+uci -q get exray.main >/dev/null || exit 0
+default_option socks_enabled 0
+default_option socks_port 10808
+default_option api_port 10809
+default_option dns_port 1053
+default_option bootstrap_dns 223.5.5.5:53
+default_option ebpf_enabled 1
+[ "$changed" -eq 0 ] || uci commit exray
+# Preserve old DNS matching and transport before retiring global DNS options.
+[ -z "$(uci changes exray)" ] || exit 1
+migrate_dns() {
+    ipv4=$(uci -q get exray.main.dns_proxy_ipv4_only || :)
+    if ! uci -q get 'exray.@dns_rule[0]' >/dev/null; then
+        proxy=$(uci -q get exray.main.proxy_dns || :)
+        direct=$(uci -q get exray.main.direct_dns || :)
+        domains=$(uci -q get exray.main.direct_domains || :)
+        if [ -n "$proxy" ]; then
+            if [ -n "$domains" ]; then
+                id=$(uci add exray dns_rule) || return 1
+                uci set "exray.$id.path=direct" || return 1
+                [ -z "$direct" ] || uci set "exray.$id.upstream=$direct" || return 1
+                for domain in $domains; do uci add_list "exray.$id.domain=$domain" || return 1; done
+            fi
+            id=$(uci add exray dns_rule) || return 1
+            uci set "exray.$id.match_all=1" &&
+                uci set "exray.$id.path=proxy" &&
+                uci set "exray.$id.upstream=$proxy" || return 1
+        fi
+    fi
+    i=0
+    while uci -q get "exray.@dns_rule[$i]" >/dev/null; do
+        section="exray.@dns_rule[$i]"
+        i=$((i+1))
+        upstream=$(uci -q get "$section.upstream" || :)
+        path=$(uci -q get "$section.path" || :)
+        if [ "$path" = follow ]; then
+            j=0
+            while uci -q get "exray.@dns_rule[$j]" >/dev/null; do
+                if [ "$(uci -q get "exray.@dns_rule[$j].match_all")" = 1 ]; then
+                    path=$(uci -q get "exray.@dns_rule[$j].path" || :)
+                fi
+                j=$((j+1))
+            done
+        fi
+        if [ "$(uci -q get "$section.domain_syntax")" != xray ]; then
+            domains=$(uci -q get "$section.domain" || :)
+            if [ -n "$domains" ]; then
+                uci delete "$section.domain" || return 1
+                for domain in $domains; do
+                    case "$domain" in *:*) ;; *) domain="domain:$domain";; esac
+                    uci add_list "$section.domain=$domain" || return 1
+                done
+            fi
+            case "$path:$upstream" in
+                direct:*) ;;
+                *) if printf '%s\n' "$upstream" | grep -Eq '^(\[[0-9a-fA-F:]+\]|[0-9]+(\.[0-9]+){3}):[0-9]+$'; then
+                    uci set "$section.upstream=tcp://$upstream" || return 1
+                fi ;;
+            esac
+        fi
+        if ! uci -q get "$section.family" >/dev/null; then
+            family=dual
+            if [ "$ipv4" = 1 ] && [ -n "$upstream" ] && [ "$upstream" != localhost ] &&
+               [ "$path" != direct ] && [ "$path" != block ]; then family=ipv4; fi
+            uci set "$section.family=$family" || return 1
+        fi
+        uci -q delete "$section.domain_syntax" || :
+    done
+    for key in dns_proxy_ipv4_only direct_dns proxy_dns direct_domains dnsmasq_integration capture_backend; do
+        uci -q delete "exray.main.$key" || :
+    done
+}
+set -f
+if [ "$(uci -q get exray.main.dns_schema)" = 2 ]; then
+    :
+elif migrate_dns && uci set exray.main.dns_schema=2; then
+    uci commit exray || exit 1
+else
+    uci revert exray
+    exit 1
+fi
+chmod 600 /etc/config/exray
+if [ -z "$IPKG_INSTROOT" ]; then
+    /etc/init.d/exray enabled || /etc/init.d/exray enable
+    # An empty service registers the trigger when the UCI switch is off.
+    /etc/init.d/exray running || /etc/init.d/exray start
+fi
+exit 0

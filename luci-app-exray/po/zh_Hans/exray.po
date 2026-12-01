@@ -1,0 +1,606 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+
+msgid "Address family"
+msgstr "地址族"
+
+msgid "Available memory"
+msgstr "可用内存"
+
+msgid "Free memory"
+msgstr "空闲内存"
+
+msgid "Handle"
+msgstr "句柄"
+
+msgid "Priority"
+msgstr "优先级"
+
+msgid "Total memory"
+msgstr "总内存"
+
+msgid "Local Xray API port"
+msgstr "本地 Xray API 端口"
+
+msgid "Test node"
+msgstr "测试节点"
+
+msgid "Test"
+msgstr "测试"
+
+msgid "Latency: %d ms"
+msgstr "延迟：%d 毫秒"
+
+msgid "Node test failed"
+msgstr "节点测试失败"
+
+msgid "Xray outbound JSON"
+msgstr "Xray 出站配置 JSON"
+
+msgid "Enter an Xray outbound object. Credentials are stored in the local configuration."
+msgstr "填写 Xray 出站配置，认证信息仅保存在本地配置中。"
+
+msgid "A supported protocol and settings object are required."
+msgstr "请填写受支持的协议及 settings 配置对象。"
+
+msgid "Chained proxies are not supported."
+msgstr "暂不支持链式代理配置。"
+
+msgid "Paste sharing URLs, Base64 subscription or Xray JSON. Imported nodes can be selected in Basic Settings."
+msgstr "粘贴节点分享链接、Base64 订阅或 Xray JSON，导入后可在基础设置中选择。"
+
+msgid "Device rules apply at LAN ingress before destination rules. A MAC rule takes precedence over source CIDR rules."
+msgstr "设备规则在 LAN 入口优先于目标地址规则执行；MAC 规则优先于源地址 CIDR 规则。"
+
+msgid "Counters cover intercepted LAN ingress traffic since service start. They do not include return traffic."
+msgstr "内核计数统计服务启动后的 LAN 入口流量，不含回程；代理上传、下载统计由 Xray 提供。"
+
+msgid "Loading…"
+msgstr "正在加载…"
+
+msgid "Warning"
+msgstr "警告"
+
+msgid "Error"
+msgstr "错误"
+
+msgid "Info"
+msgstr "信息"
+
+msgid "Debug"
+msgstr "调试"
+
+msgid "None"
+msgstr "无"
+
+msgid "Architecture"
+msgstr "处理器架构"
+
+msgid "Kernel"
+msgstr "内核版本"
+
+msgid "Available"
+msgstr "可用"
+
+msgid "Unavailable"
+msgstr "不可用"
+
+msgid "Yes"
+msgstr "是"
+
+msgid "No"
+msgstr "否"
+
+msgid "Source"
+msgstr "来源"
+
+msgid "Destination"
+msgstr "目标"
+
+msgid "Source port"
+msgstr "源端口"
+
+msgid "Destination port"
+msgstr "目标端口"
+
+msgid "Protocol"
+msgstr "协议"
+
+msgid "State"
+msgstr "状态"
+
+msgid "Packets"
+msgstr "数据包"
+
+msgid "Bytes"
+msgstr "字节数"
+
+msgid "Time"
+msgstr "时间"
+
+msgid "Event"
+msgstr "事件"
+
+msgid "Ready"
+msgstr "已就绪"
+
+msgid "Process ID"
+msgstr "进程编号"
+
+msgid "Interfaces"
+msgstr "网络接口"
+
+msgid "Memory"
+msgstr "内存"
+
+msgid "Categories"
+msgstr "分类"
+
+msgid "Path"
+msgstr "路径"
+
+msgid "Limit"
+msgstr "显示上限"
+
+msgid "Service started"
+msgstr "服务已启动"
+
+msgid "Service stopped"
+msgstr "服务已停止"
+
+msgid "Xray exited"
+msgstr "Xray 已退出"
+
+msgid "DNS exited"
+msgstr "DNS 引擎已退出"
+
+msgid "Subscription updated"
+msgstr "订阅已更新"
+
+msgid "Subscription update failed"
+msgstr "订阅更新失败"
+
+msgid "Configuration rolled back"
+msgstr "配置已回滚"
+
+msgid "Established"
+msgstr "已建立"
+
+msgid "Closing"
+msgstr "正在关闭"
+
+msgid "Closed"
+msgstr "已关闭"
+
+msgid "SYN"
+msgstr "正在建立"
+
+msgid "Empty"
+msgstr "暂无数据"
+
+msgid "Kernel conntrack"
+msgstr "内核连接跟踪"
+
+msgid "Software flow offloading"
+msgstr "软件流量卸载"
+
+msgid "Hardware flow offloading"
+msgstr "硬件流量卸载"
+
+msgid "TUN device"
+msgstr "TUN 设备"
+
+msgid "Xray executable"
+msgstr "Xray 可执行程序"
+
+msgid "eBPF object"
+msgstr "eBPF 程序文件"
+
+msgid "TC attachment"
+msgstr "TC 接管状态"
+
+msgid "Installed database"
+msgstr "数据库已安装"
+
+msgid "Nodes"
+msgstr "节点管理"
+
+msgid "Name"
+msgstr "名称"
+
+msgid "Proxy node"
+msgstr "代理节点"
+
+msgid "Subscription node"
+msgstr "订阅节点"
+
+msgid "Imported node"
+msgstr "导入节点"
+
+msgid "Subscription node index"
+msgstr "订阅/导入节点序号"
+
+msgid "Node groups"
+msgstr "节点分组"
+
+msgid "Groups"
+msgstr "分组"
+
+msgid "Active group"
+msgstr "启用的节点组"
+
+msgid "Use selected node"
+msgstr "使用选定节点"
+
+msgid "Member nodes"
+msgstr "成员节点"
+
+msgid "Strategy"
+msgstr "策略"
+
+msgid "Random"
+msgstr "随机"
+
+msgid "Round robin"
+msgstr "轮询"
+
+msgid "Lowest latency"
+msgstr "最低延迟"
+
+msgid "Subscriptions"
+msgstr "订阅管理"
+
+msgid "Subscription settings"
+msgstr "订阅设置"
+
+msgid "HTTPS subscription URL"
+msgstr "HTTPS 订阅地址"
+
+msgid "Update interval in seconds (0 disables, minimum 300)"
+msgstr "更新间隔（秒；0 关闭，最少 300）"
+
+msgid "Selected subscription node index"
+msgstr "选定订阅节点序号"
+
+msgid "DNS settings"
+msgstr "DNS 设置"
+
+msgid "Enable dual-channel DNS"
+msgstr "启用双通道 DNS"
+
+msgid "Manage dnsmasq upstreams (restored on stop)"
+msgstr "接管 dnsmasq 上游（停止时恢复）"
+
+msgid "Local DNS port"
+msgstr "本地 DNS 端口"
+
+msgid "Bootstrap DNS (IP:port)"
+msgstr "引导 DNS（IP:端口）"
+
+msgid "Direct DNS upstream"
+msgstr "直连 DNS 上游"
+
+msgid "Proxy DNS upstream"
+msgstr "代理 DNS 上游"
+
+msgid "Direct domain patterns / GeoSite categories"
+msgstr "直连域名规则 / GeoSite 分类"
+
+msgid "Routing rules"
+msgstr "分流规则"
+
+msgid "Xray routing rules JSON"
+msgstr "Xray 路由规则 JSON"
+
+msgid "Kernel direct CIDRs / GeoIP categories"
+msgstr "内核直连 CIDR / GeoIP 分类"
+
+msgid "Kernel blocked CIDRs / GeoIP categories"
+msgstr "内核阻断 CIDR / GeoIP 分类"
+
+msgid "Access control"
+msgstr "访问控制"
+
+msgid "Device rules"
+msgstr "设备规则"
+
+msgid "Source CIDR"
+msgstr "源地址 CIDR"
+
+msgid "Source MAC"
+msgstr "源 MAC 地址"
+
+msgid "Action"
+msgstr "动作"
+
+msgid "Direct"
+msgstr "直连"
+
+msgid "Block"
+msgstr "阻断"
+
+msgid "eBPF settings"
+msgstr "eBPF 设置"
+
+msgid "Enable eBPF interception"
+msgstr "启用 eBPF 接管"
+
+msgid "LAN interface"
+msgstr "LAN 接口"
+
+msgid "Allow direct fallback after proxy failure"
+msgstr "代理故障时允许降级直连"
+
+msgid "Direct CIDRs / GeoIP categories"
+msgstr "直连 CIDR / GeoIP 分类"
+
+msgid "Blocked CIDRs / GeoIP categories"
+msgstr "阻断 CIDR / GeoIP 分类"
+
+msgid "Rule databases"
+msgstr "规则数据库"
+
+msgid "Connections"
+msgstr "连接监控"
+
+msgid "Statistics"
+msgstr "流量统计"
+
+msgid "Logs"
+msgstr "运行日志"
+
+msgid "Diagnostics"
+msgstr "故障诊断"
+
+msgid "Advanced settings"
+msgstr "高级设置"
+
+msgid "TUN MTU"
+msgstr "TUN MTU"
+
+msgid "Outbound socket mark (decimal)"
+msgstr "出站 Socket Mark（十进制）"
+
+msgid "Xray log level"
+msgstr "Xray 日志级别"
+
+msgid "Start"
+msgstr "启动"
+
+msgid "Stop"
+msgstr "停止"
+
+msgid "Restart"
+msgstr "重启"
+
+msgid "Check configuration"
+msgstr "检查配置"
+
+msgid "Update subscription"
+msgstr "更新订阅"
+
+msgid "Command completed"
+msgstr "操作完成"
+
+msgid "Command failed. Check the selected node and saved configuration."
+msgstr "操作失败，请检查节点和已保存配置。"
+
+msgid "Import nodes"
+msgstr "导入节点"
+
+msgid "Cancel"
+msgstr "取消"
+
+msgid "Import"
+msgstr "导入"
+
+msgid "Nodes imported"
+msgstr "节点已导入"
+
+msgid "Import rejected. Existing nodes were retained."
+msgstr "导入失败，原有节点已保留。"
+
+msgid "Invalid JSON"
+msgstr "JSON 格式错误"
+
+msgid "Expected a JSON array"
+msgstr "请输入 JSON 数组"
+
+msgid "Local SOCKS port"
+msgstr "本地 SOCKS 端口"
+
+msgid "Operation mode"
+msgstr "运行模式"
+
+msgid "Local SOCKS"
+msgstr "本地 SOCKS"
+
+msgid "TUN (configure interception on the eBPF page)"
+msgstr "TUN（在 eBPF 页面设置接管）"
+
+msgid "Allow IPv6 through the proxy"
+msgstr "允许代理 IPv6 流量"
+
+msgid "Configure the exray service and selected proxy node."
+msgstr "配置 exray 服务与当前代理节点。"
+
+msgid "Direct packets"
+msgstr "直连数据包"
+
+msgid "Direct bytes"
+msgstr "直连字节数"
+
+msgid "Proxy packets"
+msgstr "代理数据包"
+
+msgid "Proxy bytes"
+msgstr "代理字节数"
+
+msgid "Blocked packets"
+msgstr "阻断数据包"
+
+msgid "Blocked bytes"
+msgstr "阻断字节数"
+
+msgid "DNS queries"
+msgstr "DNS 查询数"
+
+msgid "DNS failures"
+msgstr "DNS 失败数"
+
+msgid "DNS cache hits"
+msgstr "DNS 缓存命中"
+
+msgid "Proxy upload bytes"
+msgstr "代理上传总量"
+
+msgid "Proxy download bytes"
+msgstr "代理下载总量"
+
+msgid "Proxy upload bytes/s"
+msgstr "代理上传速度（字节/秒）"
+
+msgid "Proxy download bytes/s"
+msgstr "代理下载速度（字节/秒）"
+
+msgid "Data unavailable"
+msgstr "暂无数据"
+
+msgid "Overview"
+msgstr "概览"
+
+msgid "Basic Settings"
+msgstr "基础设置"
+
+msgid "Status unavailable"
+msgstr "无法读取状态"
+
+msgid "Running"
+msgstr "运行中"
+
+msgid "Stopped"
+msgstr "已停止"
+
+msgid "Not registered with procd"
+msgstr "未向 procd 注册"
+
+msgid "Backend not installed"
+msgstr "未安装后端"
+
+msgid "Installed"
+msgstr "已安装"
+
+msgid "Not installed"
+msgstr "未安装"
+
+msgid "exray overview"
+msgstr "exray 概览"
+
+msgid "exray service"
+msgstr "exray 服务"
+
+msgid "Saved service setting"
+msgstr "已保存的服务设置"
+
+msgid "Enabled"
+msgstr "已启用"
+
+msgid "Disabled"
+msgstr "已禁用"
+
+msgid "exray settings"
+msgstr "exray 设置"
+
+msgid "These settings are stored in UCI. A compatible exray backend is required to apply them."
+msgstr "设置保存到 UCI，需要兼容的 exray 后端才能生效。"
+
+msgid "General"
+msgstr "常规"
+
+msgid "Enable exray"
+msgstr "启用 exray"
+
+msgid "Handle IPv6 traffic"
+msgstr "接管 IPv6 流量"
+
+msgid "Select TUN mode in Basic Settings before enabling eBPF."
+msgstr "请先在基本设置中选择并应用 TUN 模式，再启用 eBPF。"
+
+msgid "Disable eBPF interception before selecting SOCKS mode."
+msgstr "请先关闭并应用 eBPF 接管，再切换到 SOCKS 模式。"
+
+msgid "Save a subscription URL first."
+msgstr "请先保存订阅地址。"
+
+msgid "Configuration validation failed."
+msgstr "配置校验失败，请查看网络诊断。"
+
+msgid "Service start failed."
+msgstr "服务启动失败。"
+
+msgid "Service stop failed."
+msgstr "服务停止失败。"
+
+msgid "Service restart failed."
+msgstr "服务重启失败。"
+
+msgid "Subscription update failed."
+msgstr "订阅更新失败。"
+
+msgid "Rule list"
+msgstr "规则列表"
+
+msgid "Rules run from top to bottom. The first matching rule selects the traffic action."
+msgstr "规则从上到下匹配，首条匹配的规则决定流量走向。"
+
+msgid "Traffic rules"
+msgstr "流量规则"
+
+msgid "Add rule"
+msgstr "添加规则"
+
+msgid "IP or CIDR"
+msgstr "IP、网段或 GeoIP 分类"
+
+msgid "Domain"
+msgstr "域名"
+
+msgid "Any"
+msgstr "任意"
+
+msgid "Proxy"
+msgstr "代理"
+
+msgid "Transparent proxy backend"
+msgstr "透明代理后端"
+
+msgid "Service failed"
+msgstr "服务失败"
+
+msgid "Configuration check failed"
+msgstr "配置检查失败"
+
+msgid "Loading..."
+msgstr "加载中…"
+
+msgid "Filter core logs"
+msgstr "筛选核心日志"
+
+msgid "No core log entries"
+msgstr "暂无核心日志"
+
+msgid "No service events"
+msgstr "暂无服务事件"
+
+msgid "Service events"
+msgstr "服务事件"
+
+msgid "Details"
+msgstr "详情"
+
+msgid "Core logs"
+msgstr "核心日志"
+
+msgid "Refresh"
+msgstr "刷新"
