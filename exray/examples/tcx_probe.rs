@@ -13,6 +13,10 @@ async fn probe(object: &std::ffi::OsStr) -> Result<()> {
     const IFACE: &str = "exray-lab";
     let mut bpf = Ebpf::load_file(object)?;
     let production = bpf.program("exray_ingress").is_some();
+    if production {
+        aya::maps::Array::<_, u32>::try_from(bpf.map_mut("SOCKET_MODE").ok_or("missing SOCKET_MODE map")?)?
+            .set(0, 1, 0)?;
+    }
     let program_name = if production { "exray_ingress" } else { "tcx_socket_probe" };
     let program: &mut SchedClassifier = bpf.program_mut(program_name)
         .ok_or("BPF object is missing tcx_socket_probe")?.try_into()?;

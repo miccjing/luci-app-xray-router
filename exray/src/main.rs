@@ -1,5 +1,6 @@
 mod dns_maps;
 mod socket_policy;
+mod rust_tun;
 use serde_json::{json, Value};
 mod abi;
 mod bootstrap;
@@ -54,7 +55,7 @@ impl Drop for ManagedChild {
     }
 }
 fn socket_backend() -> bool {
-    get("main.ebpf_enabled") == "1"
+    get("main.ebpf_enabled") == "1" && get("main.transparent_backend") != "xray-rust"
 }
 
 fn xray_command() -> Command {
@@ -63,10 +64,22 @@ fn xray_command() -> Command {
     command
 }
 
-fn spawn_core(path: &str) -> Result<ManagedChild> {
+fn spawn_core(path: &str, use_tun: bool) -> Result<ManagedChild> {
     use std::os::unix::process::CommandExt;
     let parent = unsafe { libc::getpid() };
+    use std::os::fd::AsRawFd;
+    let tun = if use_tun {
+        Some(rust_tun::open()?)
+    } else {
+        None
+    };
+    let tun_fd = tun.as_ref().map(AsRawFd::as_raw_fd);
     let mut core = xray_command();
+    if let Some(fd) = tun_fd {
+        core.env("XRAY_TUN_FD", fd.to_string())
+            .env("XRAY_TUN_FD_PACKET_FORMAT", "raw-ip")
+            .env("XRAY_TUN_FD_CLOSE_POLICY", "owned");
+    }
     let (stdout, stderr, log_worker) = system::capture_core_logs()?;
     core.args(["run", "-config", path])
         .stdin(Stdio::null())
@@ -76,6 +89,11 @@ fn spawn_core(path: &str) -> Result<ManagedChild> {
         core.pre_exec(move || {
             if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM) < 0 {
                 return Err(io::Error::last_os_error());
+            }
+            if let Some(fd) = tun_fd {
+                if libc::fcntl(fd, libc::F_SETFD, 0) < 0 {
+                    return Err(io::Error::last_os_error());
+                }
             }
             if libc::getppid() != parent {
                 libc::_exit(1);
@@ -298,7 +316,7 @@ fn config(scheduled: Option<&str>) -> Result<Value> {
             "port":number("main.socks_port", 10808)?,"protocol":"socks",
             "settings":{"auth":"noauth","udp":true}}));
     }
-    if get("main.ebpf_enabled") == "1" {
+    if socket_backend() {
         for (tag, listen) in [("transparent4", "0.0.0.0"), ("transparent6", "::")] {
             inbounds.push(json!({
                 "tag":tag, "listen":listen, "port":12345,
@@ -308,6 +326,10 @@ fn config(scheduled: Option<&str>) -> Result<Value> {
                 "sniffing":{"enabled":true,"destOverride":["http","tls","quic"],"routeOnly":true}
             }));
         }
+    }
+    if get("main.ebpf_enabled") == "1" && !socket_backend() {
+        inbounds.push(json!({"tag":"tun","protocol":"tun",
+            "sniffing":{"enabled":true,"destOverride":["http","tls","quic"],"routeOnly":true}}));
     }
     inbounds.push(json!({"tag":"dns-proxy","listen":"127.0.0.1","port":dns_proxy_port()?,
         "protocol":"socks","settings":{"auth":"noauth","udp":true}}));
@@ -551,7 +573,7 @@ fn attach_capture(path: &str) -> Result<Option<ebpf::Engine>> {
 fn launch_replacement(path: &str, listener: std::net::SocketAddr)
     -> Result<(ManagedChild, Option<ebpf::Engine>)>
 {
-    let mut child = spawn_core(path)?;
+    let mut child = spawn_core(path, get("main.ebpf_enabled") == "1" && !socket_backend())?;
     wait_for_core(&mut child, listener)?;
     wait_for_transparent_socket(&mut child)?;
     let engine = attach_capture(path)?;
@@ -588,7 +610,7 @@ fn run() -> Result<()> {
     let mut scheduled = scheduled_node()?;
     let path = prepare(true, scheduled.as_deref())?;
     let runtime = tokio::runtime::Runtime::new()?;
-    let mut child = spawn_core(&path)?;
+    let mut child = spawn_core(&path, get("main.ebpf_enabled") == "1" && !socket_backend())?;
     let interval = get("main.subscription_interval")
         .parse::<u64>()
         .unwrap_or(0);
@@ -623,7 +645,7 @@ fn run() -> Result<()> {
     wait_for_transparent_socket(&mut child)?;
     let mut network = if get("main.ebpf_enabled") == "1" {
         Some(network::Network::install(&get("main.lan_interface"),
-            number("main.dns_port", 1053)?)?)
+            number("main.dns_port", 1053)?, !socket_backend())?)
     } else { None };
     let _socket_routes = if socket_backend() {
         Some(socket_policy::SocketRoutes::install(&runtime)?)
@@ -634,8 +656,10 @@ fn run() -> Result<()> {
     recovery.commit()?;
     let mut ready = Some(active_state(scheduled.as_deref())?);
     let mut next_schedule_check = std::time::Instant::now() + Duration::from_secs(15);
-    system::event_detail("service_started", if engine.is_some() {
+    system::event_detail("service_started", if socket_backend() {
         "TCX + xray-rust Socket"
+    } else if engine.is_some() {
+        "TCX + xray-rust TUN"
     } else {
         "xray-rust"
     });
@@ -675,7 +699,7 @@ fn run() -> Result<()> {
                         Ok(replacement) => {
                             (child, engine) = replacement;
                             last_traffic = None;
-                    scheduled = next;
+                            scheduled = next;
                             system::event("scheduled_node_switched");
                         }
                         Err(error) => {
