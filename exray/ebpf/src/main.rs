@@ -156,11 +156,11 @@ pub fn exray_ingress(ctx: TcContext) -> i32 {
     let mut cached=key.as_ref().and_then(|key| FLOWS.get_ptr_mut(key)).and_then(|value| unsafe {
         let timeout=if key.as_ref().is_some_and(|k|k.protocol==6) {300_000_000_000u64}else{30_000_000_000};
         if (*value).version==ABI_VERSION && now.saturating_sub((*value).seen_ns)<timeout {
-            Some((*value).action)
+            Some((value, (*value).action))
         } else {None}
     });
     if flags&2!=0 && flags&16==0 {cached=None;}
-    if cached==Some(0) {
+    if cached.is_some_and(|(_, action)| action == 0) {
         if let Some(key)=key.as_ref().filter(|key|key.protocol==17) {
             let expires=if key.family==4 {
                 unsafe {DNS4.get(&u32::from_ne_bytes([key.destination[0],key.destination[1],key.destination[2],key.destination[3]])).copied()}
@@ -168,17 +168,26 @@ pub fn exray_ingress(ctx: TcContext) -> i32 {
             if expires.is_some_and(|expires|expires>now) {cached=None;}
         }
     }
-    let action=cached.unwrap_or_else(||match classify(&ctx) {
-        Ok(false) => 0,
-        Ok(true) if key.as_ref().is_some_and(|flow| ordered_ip_direct(flow, now)) => 0,
-        Ok(true) => 1,
-        Err(_) => 2,
-    });
-    if let Some(key)=key.as_ref() {
-        if cached.is_none() {
-            let _=FLOWS.insert(key,&FlowValue {action,version:ABI_VERSION,state:0,reserved:0,packets:0,bytes:0,seen_ns:now},0);
-        }
-        if let Some(value)=FLOWS.get_ptr_mut(key) {
+    let (action, flow) = if let Some((value, action)) = cached {
+        (action, Some(value))
+    } else {
+        let action = match classify(&ctx) {
+            Ok(false) => 0,
+            Ok(true) if key.as_ref().is_some_and(|flow| ordered_ip_direct(flow, now)) => 0,
+            Ok(true) => 1,
+            Err(_) => 2,
+        };
+        let flow = key.as_ref().and_then(|key| {
+            let _ = FLOWS.insert(key, &FlowValue {
+                action, version: ABI_VERSION, state: 0, reserved: 0,
+                packets: 0, bytes: 0, seen_ns: now,
+            }, 0);
+            FLOWS.get_ptr_mut(key)
+        });
+        (action, flow)
+    };
+    if let Some(key) = key.as_ref() {
+        if let Some(value) = flow {
             unsafe {
                 (*value).packets+=1;
                 (*value).bytes+=ctx.len() as u64;
