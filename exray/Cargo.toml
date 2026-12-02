@@ -26,8 +26,6 @@ h3-quinn = "0.0.10"
 bytes = "1"
 http = "1"
 sha2 = "0.10"
-rtnetlink = { version = "0.18", default-features = false, features = ["tokio_socket"] }
-futures-util = { version = "0.3", default-features = false, features = ["std"] }
 
 [profile.release]
 lto = true

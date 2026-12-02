@@ -2,7 +2,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_VERSION:=2026.12.1
-PKG_RELEASE:=13
+PKG_RELEASE:=14
 PKG_LICENSE:=Apache-2.0
 
 LUCI_TITLE:=LuCI support for exray

@@ -41,9 +41,7 @@ case "$1:$2" in
 			tcx_pid=$(jsonfilter -i /var/run/exray/tcx-state.json -e '@.pid' 2>/dev/null)
 			if [ "$tcx_pid" = "$pid" ]; then
 			    tcx_backend=$(jsonfilter -i /var/run/exray/tcx-state.json -e '@.backend' 2>/dev/null)
-			    if [ "$tcx_backend" = tcx-xray-rust-socket ]; then
-			        capture_backend=tcx-xray-rust-socket
-			    elif [ "$tcx_backend" = tcx-rust-tun ] && [ -d /sys/class/net/exray0 ]; then
+			    if [ "$tcx_backend" = tcx-rust-tun ] && [ -d /sys/class/net/exray0 ]; then
 			        capture_backend=tcx-rust-tun
 			    fi
 			fi

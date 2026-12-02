@@ -7,7 +7,7 @@ use aya_ebpf::{maps::LruPerCpuHashMap,helpers::bpf_ktime_get_ns};
 #[map]
 static FLOWS:LruPerCpuHashMap<FlowKey,FlowValue>=LruPerCpuHashMap::with_max_entries(8192,0);
 use aya_ebpf::{macros::{classifier, map}, maps::{Array, PerCpuArray}, programs::TcContext,
-    helpers::{bpf_redirect, bpf_sk_assign, bpf_sk_lookup_udp, bpf_sk_release, bpf_skc_lookup_tcp}, bindings::{bpf_sock, bpf_sock_tuple}};
+    helpers::bpf_redirect};
 use aya_ebpf::maps::{LpmTrie, lpm_trie::Key, HashMap,LruHashMap};
 #[map]
 static DNS4:LruHashMap<u32,u64>=LruHashMap::with_max_entries(32768,0);
@@ -54,8 +54,6 @@ fn ordered_ip_direct(flow: &FlowKey, now: u64) -> bool {
 }
 
 #[map]
-static SOCKET_MODE: Array<u32> = Array::with_max_entries(1, 0);
-#[map]
 static TARGET: Array<u32> = Array::with_max_entries(1, 0);
 #[map]
 static PROXY_FLOWS: LruHashMap<FlowKey, u64> = LruHashMap::with_max_entries(8192, 0);
@@ -95,12 +93,11 @@ fn classify(ctx: &TcContext) -> Result<bool, ()> {
             if BLOCK4.get(&Key::new(32,raw)).is_some() { return Err(()); }
             let protocol=ctx.load::<u8>(offset+9).map_err(|_| ())?;
             if (protocol==6 || protocol==17) && unsafe {DNS4.get(&raw).copied()}.is_some_and(|expires|expires>unsafe {bpf_ktime_get_ns()}) {return Ok(true);}
-            let dst = u32::from_be(ctx.load::<u32>(offset+16).map_err(|_| ())?);
+            let dst = u32::from_be(raw);
             // Keep local, multicast and private destinations in the kernel.
             if dst >> 24 == 10 || dst >> 24 == 127 || dst >> 24 == 0 ||
                 dst >> 20 == 0xac1 || dst >> 16 == 0xc0a8 ||
                 dst >> 16 == 0xa9fe || dst >> 28 >= 14 { return Ok(false); }
-            let protocol = ctx.load::<u8>(offset+9).map_err(|_| ())?;
             // Fragments go to the same TUN as their original packets.
             Ok(protocol == 6 || protocol == 17)
         }
@@ -201,26 +198,16 @@ pub fn exray_ingress(ctx: TcContext) -> i32 {
             -1
         }
         1 => {
-            if SOCKET_MODE.get(0).copied() != Some(1) {
-                let target = TARGET.get(0).copied().unwrap_or(0);
-                if target == 0 {
-                    count(2, ctx.len());
-                    return 2;
-                }
-                if let Some(key) = key.as_ref() {
-                    let _ = PROXY_FLOWS.insert(key, &now, 0);
-                }
-                count(1, ctx.len());
-                return unsafe { bpf_redirect(target, 0) as i32 };
-            }
-            if let Some(key) = key.as_ref().filter(|key| assign_socket(&ctx, key)) {
-                let _ = PROXY_FLOWS.insert(key, &now, 0);
-                count(1, ctx.len());
-                0
-            } else {
+            let target = TARGET.get(0).copied().unwrap_or(0);
+            if target == 0 {
                 count(2, ctx.len());
-                2
+                return 2;
             }
+            if let Some(key) = key.as_ref() {
+                let _ = PROXY_FLOWS.insert(key, &now, 0);
+            }
+            count(1, ctx.len());
+            unsafe { bpf_redirect(target, 0) as i32 }
         }
         _ => { count(2,ctx.len()); 2 }
     }
@@ -234,8 +221,12 @@ pub fn exray_egress(ctx: TcContext) -> i32 {
             key.mac = mac;
             let now = unsafe { bpf_ktime_get_ns() };
             let ttl = if key.protocol == 6 { 300_000_000_000 } else { 60_000_000_000 };
-            if unsafe { PROXY_FLOWS.get(&key).copied() }.is_some_and(|seen| now.saturating_sub(seen) < ttl) {
-                let _ = PROXY_FLOWS.insert(&key, &now, 0);
+            if let Some(seen) = unsafe { PROXY_FLOWS.get(&key).copied() } {
+                let age = now.saturating_sub(seen);
+                if age >= ttl { return -1; }
+                if age >= ttl / 2 {
+                    let _ = PROXY_FLOWS.insert(&key, &now, 0);
+                }
                 if let Some(bytes) = COUNTERS.get_ptr_mut(6) {
                     unsafe { *bytes += ctx.len() as u64; }
                 }
@@ -243,52 +234,6 @@ pub fn exray_egress(ctx: TcContext) -> i32 {
         }
     }
     -1
-}
-
-#[inline(always)]
-fn socket_lookup(ctx: &TcContext, tuple: &mut bpf_sock_tuple, len: u32, tcp: bool) -> *mut bpf_sock {
-    unsafe {
-        if tcp {
-            bpf_skc_lookup_tcp(ctx.skb.skb.cast(), tuple, len, u64::MAX, 0)
-        } else {
-            bpf_sk_lookup_udp(ctx.skb.skb.cast(), tuple, len, u64::MAX, 0)
-        }
-    }
-}
-
-#[inline(always)]
-fn assign_socket(ctx: &TcContext, key: &FlowKey) -> bool {
-    let mut tuple: bpf_sock_tuple = unsafe { core::mem::zeroed() };
-    let tcp = key.protocol == 6;
-    let ipv4 = key.family == 4;
-    let len = if ipv4 {
-        tuple.__bindgen_anon_1.ipv4.saddr = u32::from_ne_bytes([key.source[0], key.source[1], key.source[2], key.source[3]]);
-        tuple.__bindgen_anon_1.ipv4.daddr = u32::from_ne_bytes([key.destination[0], key.destination[1], key.destination[2], key.destination[3]]);
-        tuple.__bindgen_anon_1.ipv4.sport = key.source_port;
-        tuple.__bindgen_anon_1.ipv4.dport = key.destination_port;
-        12
-    } else {
-        tuple.__bindgen_anon_1.ipv6.saddr = unsafe { core::mem::transmute(key.source) };
-        tuple.__bindgen_anon_1.ipv6.daddr = unsafe { core::mem::transmute(key.destination) };
-        tuple.__bindgen_anon_1.ipv6.sport = key.source_port;
-        tuple.__bindgen_anon_1.ipv6.dport = key.destination_port;
-        36
-    };
-    let mut socket = if tcp { socket_lookup(ctx, &mut tuple, len, tcp) } else { core::ptr::null_mut() };
-    if socket.is_null() {
-        if ipv4 {
-            tuple.__bindgen_anon_1.ipv4.dport = 12345u16.to_be();
-        } else {
-            tuple.__bindgen_anon_1.ipv6.dport = 12345u16.to_be();
-        }
-        socket = socket_lookup(ctx, &mut tuple, len, tcp);
-    }
-    if socket.is_null() { return false; }
-    let assigned = unsafe { bpf_sk_assign(ctx.skb.skb.cast(), socket.cast(), 0) };
-    unsafe { bpf_sk_release(socket.cast()) };
-    if assigned != 0 { return false; }
-    unsafe { (*ctx.skb.skb).mark |= 0x2000_0000; }
-    true
 }
 
 fn flow_key(ctx:&TcContext) -> Option<(FlowKey,u8)> {

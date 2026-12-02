@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=exray
 PKG_VERSION:=2026.12.1
-PKG_RELEASE:=8
+PKG_RELEASE:=9
 PKG_LICENSE:=Apache-2.0
 PKG_BUILD_DEPENDS:=rust/host
 ifneq ($(EXRAY_PREBUILT),)

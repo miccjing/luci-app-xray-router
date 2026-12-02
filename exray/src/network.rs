@@ -39,13 +39,8 @@ fn rule(interface: &str) -> Result<String> {
     Ok(format!("{OWNER}insert rule inet fw4 forward iifname \"exray0\" oifname \"{interface}\" counter accept comment \"exray TUN return\"\n"))
 }
 impl Network {
-    pub fn install(interface: &str, dns_port: u16, tun_return: bool) -> Result<Self> {
-        let forward = if tun_return {
-            rule(interface)?
-        } else {
-            rule(interface)?;
-            OWNER.to_owned()
-        };
+    pub fn install(interface: &str, dns_port: u16) -> Result<Self> {
+        let forward = rule(interface)?;
         if dns_port == 53 { return Err("internal DNS port must differ from port 53".into()); }
         for path in INCLUDES {
             if fs::read(path).is_ok_and(|bytes| !bytes.starts_with(OWNER.as_bytes())) {
@@ -54,11 +49,6 @@ impl Network {
         }
         let redirect = format!("{OWNER}iifname \"{interface}\" meta l4proto {{ tcp, udp }} th dport 53 redirect to :{dns_port}\n");
         let input = format!("{OWNER}iifname \"{interface}\" ct status dnat meta l4proto {{ tcp, udp }} th dport {dns_port} accept\niifname != \"lo\" meta l4proto {{ tcp, udp }} th dport {dns_port} drop\n");
-        let input = if tun_return {
-            input
-        } else {
-            format!("{input}iifname != \"lo\" meta mark & 0x20000000 == 0 meta l4proto {{ tcp, udp }} th dport 12345 drop\n")
-        };
         let guard = Self { keep_on_failure: false };
         let includes = [(DNS_REDIRECT, redirect), (DNS_INPUT, input), (FILE, forward)];
         for (path, content) in includes {
