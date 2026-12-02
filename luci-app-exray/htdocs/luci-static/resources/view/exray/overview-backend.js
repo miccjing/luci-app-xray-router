@@ -56,7 +56,6 @@ return view.extend({
 		option.value('xray-rust', 'TCX + xray-rust TUN');
 		option.value('rust-socket', 'TCX + xray-rust Socket');
 		option.default = 'rust-socket';
-		option.depends('ebpf_enabled', '1');
 		option.cfgvalue = function(id) {
 			return this.map.data.get(this.map.config, id, this.option) === 'xray-rust' ? 'xray-rust' : 'rust-socket';
 		};
