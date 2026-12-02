@@ -1,0 +1,23 @@
+#!/bin/sh
+changed=0
+default_option() {
+	if ! uci -q get "xray-router.main.$1" >/dev/null; then
+		uci set "xray-router.main.$1=$2"
+		changed=1
+	fi
+}
+uci -q get xray-router.main >/dev/null || exit 0
+[ -z "$(uci changes xray-router)" ] || exit 1
+default_option socks_enabled 0
+default_option socks_port 10808
+default_option dns_port 1053
+default_option bootstrap_dns 223.5.5.5:53
+default_option ebpf_enabled 1
+[ "$changed" -eq 0 ] || uci commit xray-router
+chmod 600 /etc/config/xray-router
+if [ -z "$IPKG_INSTROOT" ]; then
+    /etc/init.d/xray-router enabled || /etc/init.d/xray-router enable
+    # An empty service registers the trigger when the UCI switch is off.
+    /etc/init.d/xray-router running || /etc/init.d/xray-router start
+fi
+exit 0

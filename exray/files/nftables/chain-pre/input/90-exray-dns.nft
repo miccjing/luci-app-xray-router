@@ -1,2 +1,0 @@
-# eXray runtime firewall rules
-include "/var/run/exray/nft/input*.nft"

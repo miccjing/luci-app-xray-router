@@ -1,5 +1,5 @@
-exray/target/
-exray/ebpf/target/
+xray-router/target/
+xray-router/ebpf/target/
 *.log
 *.apk
 *.ipk

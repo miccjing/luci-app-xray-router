@@ -1,0 +1,131 @@
+{
+  "admin/services/xray-router": {
+    "title": "Xray Router",
+    "order": 85,
+    "action": {
+      "type": "firstchild"
+    },
+    "depends": {
+      "acl": [
+        "luci-app-xray-router"
+      ]
+    }
+  },
+  "admin/services/xray-router/overview": {
+    "title": "Overview",
+    "order": 10,
+    "action": {
+      "type": "view",
+      "path": "xray-router/overview-modes"
+    }
+  },
+  "admin/services/xray-router/nodes": {
+    "title": "Nodes",
+    "order": 20,
+    "action": {
+      "type": "firstchild"
+    }
+  },
+  "admin/services/xray-router/rules": {
+    "title": "Routing rules",
+    "order": 30,
+    "action": {
+      "type": "firstchild"
+    }
+  },
+  "admin/services/xray-router/rules/list": {
+    "title": "Rule list",
+    "order": 30,
+    "action": {
+      "type": "view",
+      "path": "xray-router/routing"
+    }
+  },
+  "admin/services/xray-router/dns": {
+    "title": "DNS settings",
+    "order": 40,
+    "action": {
+      "type": "view",
+      "path": "xray-router/dns"
+    }
+  },
+  "admin/services/xray-router/nodes/schedule": {
+    "title": "定时切换节点",
+    "order": 21,
+    "action": {
+      "type": "view",
+      "path": "xray-router/schedule"
+    }
+  },
+  "admin/services/xray-router/nodes/subscriptions": {
+    "title": "Subscriptions",
+    "order": 22,
+    "action": {
+      "type": "view",
+      "path": "xray-router/subscriptions"
+    }
+  },
+  "admin/services/xray-router/rules/access": {
+    "title": "Access control",
+    "order": 31,
+    "action": {
+      "type": "view",
+      "path": "xray-router/access"
+    }
+  },
+  "admin/services/xray-router/rules/geodata": {
+    "title": "Rule databases",
+    "order": 32,
+    "action": {
+      "type": "view",
+      "path": "xray-router/geodata"
+    }
+  },
+  "admin/services/xray-router/nodes/list": {
+    "title": "节点列表",
+    "order": 1,
+    "action": {
+      "type": "view",
+      "path": "xray-router/nodes"
+    }
+  },
+  "admin/services/xray-router/logs": {
+    "title": "日志",
+    "order": 50,
+    "action": {
+      "type": "firstchild"
+    }
+  },
+  "admin/services/xray-router/logs/statistics": {
+    "title": "Statistics",
+    "order": 52,
+    "action": {
+      "type": "view",
+      "path": "xray-router/statistics"
+    }
+  },
+  "admin/services/xray-router/logs/connections": {
+    "title": "Connections",
+    "order": 53,
+    "action": {
+      "type": "view",
+      "path": "xray-router/connections"
+    }
+  },
+  "admin/services/xray-router/logs/logs": {
+    "title": "Logs",
+    "order": 54,
+    "action": {
+      "type": "view",
+      "path": "xray-router/logs"
+    }
+  },
+  "admin/services/xray-router/logs/diagnostics": {
+    "title": "Diagnostics",
+    "order": 55,
+    "action": {
+      "type": "view",
+      "path": "xray-router/diagnostics"
+    }
+  }
+}

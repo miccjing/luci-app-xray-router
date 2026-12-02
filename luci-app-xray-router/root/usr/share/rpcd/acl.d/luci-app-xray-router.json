@@ -1,0 +1,23 @@
+{
+  "luci-app-xray-router": {
+    "description": "Access xray-router status and its own configuration",
+    "read": {
+      "ubus": {
+        "luci.xray-router": [
+          "status", "dns_cache_status", "statistics", "diagnostics", "connections", "logs", "geodata", "node_list", "subscription_status"
+        ]
+      },
+      "uci": [
+        "xray-router"
+      ]
+    },
+    "write": {
+	  "ubus": {
+	    "luci.xray-router": ["dns_cache_clear", "start", "stop", "restart", "check", "subscription_update", "node_get", "node_import", "node_test", "node_ping"]
+	  },
+      "uci": [
+        "xray-router"
+      ]
+    }
+  }
+}

@@ -1,0 +1,2 @@
+# Xray Router runtime firewall rules
+include "/var/run/xray-router/nft/input*.nft"
