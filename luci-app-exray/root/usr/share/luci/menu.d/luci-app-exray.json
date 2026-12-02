@@ -16,7 +16,7 @@
     "order": 10,
     "action": {
       "type": "view",
-      "path": "exray/overview-backend"
+      "path": "exray/overview-modes"
     }
   },
   "admin/services/exray/nodes": {

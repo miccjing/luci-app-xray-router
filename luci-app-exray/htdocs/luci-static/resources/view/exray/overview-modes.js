@@ -56,8 +56,10 @@ return view.extend({
 		option.value('xray-rust', 'TCX + xray-rust TUN');
 		option.value('rust-socket', 'TCX + xray-rust Socket');
 		option.default = 'rust-socket';
-		option.cfgvalue = function(id) {
-			return this.map.data.get(this.map.config, id, this.option) === 'xray-rust' ? 'xray-rust' : 'rust-socket';
+		option.rmempty = false;
+		option.load = function(id) {
+			const value = form.ListValue.prototype.load.call(this, id);
+			return Promise.resolve(value).then(backend => backend === 'xray-rust' ? 'xray-rust' : 'rust-socket');
 		};
 
 		option = ebpf.option(widgets.DeviceSelect, 'lan_interface', _('LAN interface'));
