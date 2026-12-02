@@ -59,8 +59,7 @@ pub fn parse(bytes: &[u8]) -> Result<Vec<Value>> {
     Ok(result)
 }
 pub fn subscriptions() -> Vec<String> {
-    crate::command("uci", &["-X", "show", "exray"])
-        .unwrap_or_default()
+    crate::uci_output(&["-q", "-X", "show", "exray"])
         .lines()
         .filter_map(|line| line.strip_prefix("exray.").and_then(|line| line.strip_suffix("=subscription")))
         .filter(|id| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_'))
@@ -85,9 +84,6 @@ pub async fn update_selected(id: &str) -> Result<()> {
         return update().await;
     }
     let _lock = update_lock()?;
-    if id == "main" {
-        return update_source("subscription", &crate::get("main.subscription_url")).await;
-    }
     if !subscriptions().iter().any(|section| section == id) {
         return Err("unknown subscription".into());
     }
@@ -96,16 +92,13 @@ pub async fn update_selected(id: &str) -> Result<()> {
 
 pub async fn update() -> Result<()> {
     let _lock = update_lock()?;
-    let mut sources = vec![("subscription".to_owned(), crate::get("main.subscription_url"))];
-    for id in subscriptions() {
-        sources.push((format!("subscription_{id}"), crate::get(&format!("{id}.url"))));
-    }
     let mut attempted = false;
     let mut failure = None;
-    for (source, url) in sources {
+    for id in subscriptions() {
+        let url = crate::get(&format!("{id}.url"));
         if url.is_empty() { continue; }
         attempted = true;
-        if let Err(error) = update_source(&source, &url).await { failure = Some(error.to_string()); }
+        if let Err(error) = update_source(&format!("subscription_{id}"), &url).await { failure = Some(error.to_string()); }
     }
     if let Some(error) = failure { return Err(error.into()); }
     if !attempted { return Err("no subscription URL configured".into()); }
@@ -237,7 +230,7 @@ pub fn list() -> Result<Value> {
     let mut entries=vec![];
     let excluded = crate::get("main.hidden_nodes");
     let excluded: HashSet<_> = excluded.split_whitespace().collect();
-    let mut sources = vec![("subscription".to_owned(), "订阅".to_owned()), ("imported".to_owned(), "default".to_owned())];
+    let mut sources = vec![("imported".to_owned(), "default".to_owned())];
     for id in subscriptions() {
         sources.push((format!("subscription_{id}"), crate::get(&format!("{id}.label"))));
     }

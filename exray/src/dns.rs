@@ -147,7 +147,7 @@ fn rules() -> Result<Vec<Rule>> {
         let all = field("match_all") == "1";
         let domains = if all { Vec::new() } else { crate::routing::patterns(&field("domain"))? };
         if !all && domains.is_empty() { return Err(format!("{section}: missing DNS match").into()); }
-        let path = crate::rule_exit(&section,"dns_rule","path");
+        let path = field("path");
         let address = field("upstream");
         let local = (address.is_empty() || address == "localhost") && path != "block";
         let upstream = if local {
@@ -353,6 +353,17 @@ pub fn cache_command(clear: bool) -> Result<()> {
     Ok(())
 }
 
+pub fn cache_capacity() -> Result<usize> {
+    let raw = crate::get("main.dns_cache_capacity");
+    if raw.is_empty() {
+        return Ok(512);
+    }
+    match raw.parse::<usize>() {
+        Ok(capacity @ 0..=8192) => Ok(capacity),
+        _ => Err("DNS cache capacity must be between 0 and 8192".into()),
+    }
+}
+
 pub async fn serve(ready: tokio::sync::oneshot::Sender<()>) -> Result<()> {
     let port = crate::number("main.dns_port", 1053)?;
     let address = SocketAddr::from(([127, 0, 0, 1], port));
@@ -361,7 +372,7 @@ pub async fn serve(ready: tokio::sync::oneshot::Sender<()>) -> Result<()> {
         local: LocalDns::configured().map(Arc::new),
         socks: crate::dns_proxy_port()?,
         rules: Arc::new(rules()?),
-        cache: Arc::new(crate::dns_cache::Cache::new(512)),
+        cache: Arc::new(crate::dns_cache::Cache::new(cache_capacity()?)),
         flights: Arc::default(),
     };
     let address = if crate::get("main.ebpf_enabled") == "1" {

@@ -1,42 +1,10 @@
 # exray
 
-Current implementation and verification status: [STATUS.md](docs/STATUS.md).
+服务由 procd 管理。启用透明接管时，TCX 挂到配置的 LAN 接口。可以安全提前判定的直连流量在内核放行，需要继续判定的流量进入由 xray-rust 处理的 TUN。DNS、节点与分流从 `/etc/config/exray` 读取。
 
-Rust manager for a dedicated official Xray Core process.
+- `src/ebpf.rs`、`ebpf/`、`src/ip_direct.rs` 管理 TCX 接管和有序的 IP 直连判断。
+- `src/rust_tun.rs` 管理 Rust 核心的 TUN 接入。
+- `src/dns.rs`、`src/dns_transport.rs`、`src/dns_cache.rs` 分别处理 DNS 规则、上游传输和缓存。
+- `files/exray.config` 是打包默认配置，`files/exray.init` 是 procd 服务脚本。
 
-Implemented: UCI node selection, outbound JSON validation, localhost SOCKS5
-TCP/UDP inbound, optional TUN creation, Xray routing rules, configuration
-validation before activation, private runtime configuration, signal handling,
-child reaping, procd restart and bounded crash recovery.
-
-Experimental eBPF LAN interception, dual-channel DNS, JSON/Base64 HTTPS
-subscriptions and ingress/DNS statistics are now implemented.
-See [module status](docs/modules.md) for configuration, verification and
-remaining limitations. These modules do not yet fulfill the entire original
-development brief; router integration and persistent fail-closed recovery
-are still outstanding.
-
-## Configuration
-
-Install both packages. In LuCI add a named node with an official Xray outbound
-JSON object, select that node, enable the service and save/apply. The SOCKS
-listener binds to 127.0.0.1:10808 by default. Secrets belong in UCI and are
-written to a mode-0600 runtime file; Xray output is suppressed to avoid
-credential disclosure.
-
-Commands: `exray check`, `exray generate`, `exray run`.
-The generate command prints sensitive configuration; use it only locally.
-
-## Development
-
-```sh
-cargo test --locked
-cargo clippy --locked -- -D warnings
-make package/exray/compile V=s
-make package/luci-app-exray/compile V=s
-```
-
-The OpenWrt package uses its Rust host framework. A local AArch64 cross-build
-was also checked using the existing OpenWrt GCC toolchain and the Rust
-aarch64-unknown-linux-musl standard library. This does not constitute router
-integration or end-to-end proxy testing.
+部署后先运行 `exray check`，再通过 `logread -e exray` 检查启动日志。更改接管路径后，从有线 LAN 分别验证 TCP/UDP 的 IPv4 和 IPv6，以及 DNS 与路由器管理地址的可达性。构建方式见 [项目说明](../README.md)。

@@ -35,7 +35,6 @@ ip netns exec "$namespace" ip link set exray-client up
 ip netns exec "$namespace" ip route add default via 10.250.238.1
 mkdir -p "$base/transparent-config"
 cp "$base/config/exray" "$base/transparent-config/exray"
-uci -c "$base/transparent-config" set exray.main.mode=tun
 uci -c "$base/transparent-config" set exray.main.ebpf_enabled=1
 uci -c "$base/transparent-config" set exray.main.lan_interface="$device"
 uci -c "$base/transparent-config" commit exray

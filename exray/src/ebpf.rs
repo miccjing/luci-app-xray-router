@@ -38,7 +38,7 @@ impl Engine {
             .unwrap_or_else(|_| "/usr/lib/exray/exray-ebpf.o".into());
         release()?;
         let engine = Self::attach_at(interface, &object, config)?;
-        crate::atomic("/var/run/exray/tcx-state.json", &serde_json::to_vec(&json!({"pid": std::process::id(), "backend": "tcx-rust-tun"}))?)?;
+        crate::atomic("/var/run/exray/tcx-state.json", &serde_json::to_vec(&json!({"pid": std::process::id(), "backend": "tcx-rust-tun", "interface": interface}))?)?;
         Ok(engine)
     }
     fn attach_at(interface: &str, object: &str, config: &Value) -> Result<Self> {

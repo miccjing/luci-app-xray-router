@@ -20,9 +20,6 @@ msgstr "优先级"
 msgid "Total memory"
 msgstr "总内存"
 
-msgid "Local Xray API port"
-msgstr "本地 Xray API 端口"
-
 msgid "Test node"
 msgstr "测试节点"
 
@@ -227,12 +224,6 @@ msgstr "节点分组"
 msgid "Groups"
 msgstr "分组"
 
-msgid "Active group"
-msgstr "启用的节点组"
-
-msgid "Use selected node"
-msgstr "使用选定节点"
-
 msgid "Member nodes"
 msgstr "成员节点"
 
@@ -329,15 +320,6 @@ msgstr "启用 eBPF 接管"
 msgid "LAN interface"
 msgstr "LAN 接口"
 
-msgid "Allow direct fallback after proxy failure"
-msgstr "代理故障时允许降级直连"
-
-msgid "Direct CIDRs / GeoIP categories"
-msgstr "直连 CIDR / GeoIP 分类"
-
-msgid "Blocked CIDRs / GeoIP categories"
-msgstr "阻断 CIDR / GeoIP 分类"
-
 msgid "Rule databases"
 msgstr "规则数据库"
 
@@ -352,12 +334,6 @@ msgstr "运行日志"
 
 msgid "Diagnostics"
 msgstr "故障诊断"
-
-msgid "Advanced settings"
-msgstr "高级设置"
-
-msgid "TUN MTU"
-msgstr "TUN MTU"
 
 msgid "Outbound socket mark (decimal)"
 msgstr "出站 Socket Mark（十进制）"

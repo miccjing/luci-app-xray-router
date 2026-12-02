@@ -99,24 +99,27 @@ fn spawn_core(path: &str, use_tun: bool) -> Result<ManagedChild> {
     Ok(ManagedChild(core.spawn()?, Some(log_worker)))
 }
 
-fn get(key: &str) -> String {
+fn uci_command() -> Command {
     let mut query = Command::new("uci");
     if let Ok(directory) = env::var("EXRAY_UCI_DIR") {
         query.args(["-c", &directory]);
     }
     query
-        .args(["-q", "get", &format!("exray.{key}")])
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
-        .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| match key {
-            "main.direct_dns" => "223.5.5.5:53".to_owned(),
-            "main.proxy_dns" => "1.1.1.1:53".to_owned(),
-            "main.lan_interface" => "br-lan".to_owned(),
-            _ => String::new(),
-        })
+}
+fn uci_output(args: &[&str]) -> String {
+    uci_command().args(args).output().ok()
+        .filter(|output| output.status.success())
+        .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
+        .unwrap_or_default()
+}
+fn get(key: &str) -> String {
+    let value = uci_output(&["-q", "get", &format!("exray.{key}")]);
+    let value = value.trim();
+    if value.is_empty() && key == "main.lan_interface" {
+        "br-lan".to_owned()
+    } else {
+        value.to_owned()
+    }
 }
 fn command(program: &str, args: &[&str]) -> Result<String> {
     let output = Command::new(program).args(args).output()?;
@@ -128,8 +131,7 @@ fn command(program: &str, args: &[&str]) -> Result<String> {
     Ok(String::from_utf8(output.stdout)?)
 }
 fn sections(kind: &str) -> Vec<String> {
-    command("uci", &["-q", "show", "exray"])
-        .unwrap_or_default()
+    uci_output(&["-q", "show", "exray"])
         .lines()
         .filter_map(|line| line.split_once('='))
         .filter(|(_, value)| *value == kind)
@@ -150,7 +152,7 @@ fn node_outbound(node: &str) -> Result<Value> {
         if hash.len() != 32 || !hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
             return Err("invalid node hash".into());
         }
-        if !["subscription", "imported"].contains(&source)
+        if source != "imported"
             && !source.strip_prefix("subscription_").is_some_and(|id| {
                 !id.is_empty()
                     && id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
@@ -188,25 +190,18 @@ fn node_outbound(node: &str) -> Result<Value> {
 }
 
 fn dns_active() -> bool {
-    !sections("dns_rule").is_empty() || get("main.dns_enabled") == "1" || get("main.ebpf_enabled") == "1"
+    !sections("dns_rule").is_empty() || get("main.ebpf_enabled") == "1"
 }
 fn dns_proxy_port() -> Result<u16> {
     let used = [number("main.socks_port",10808)?, number("main.dns_port",1053)?];
     Ok((10810..=10813).find(|p| !used.contains(p)).unwrap())
-}
-fn rule_exit(section: &str, kind: &str, key: &str) -> String {
-    let value = get(&format!("{section}.{key}"));
-    if value != "follow" { return value; }
-    sections(kind).into_iter().rev()
-        .find(|id| get(&format!("{id}.match_all")) == "1")
-        .map(|id| get(&format!("{id}.{key}"))).unwrap_or_default()
 }
 fn dns_node_ports() -> Result<std::collections::BTreeMap<String,u16>> {
     let reserved = [number("main.socks_port",10808)?, number("main.dns_port",1053)?, dns_proxy_port()?];
     let mut ports = (10814..=u16::MAX).filter(|p| !reserved.contains(p));
     let mut nodes = std::collections::BTreeMap::new();
     for section in sections("dns_rule") {
-        let path = rule_exit(&section,"dns_rule","path");
+        let path = get(&format!("{section}.path"));
         if let Some(id) = path.strip_prefix("node:") {
             if !nodes.contains_key(id) { nodes.insert(id.to_owned(), ports.next().ok_or("too many DNS nodes")?); }
         }
@@ -320,7 +315,7 @@ fn config(scheduled: Option<&str>) -> Result<Value> {
     let mut routes = std::collections::BTreeMap::new();
     let mut rules = vec![];
     for section in sections("rule") {
-        let action = rule_exit(&section,"rule","action");
+        let action = get(&format!("{section}.action"));
         let tag = if let Some(id) = action.strip_prefix("node:") {
             route_node(&mut routes, id)?
         } else if ["proxy", "direct", "block"].contains(&action.as_str()) {
@@ -473,6 +468,7 @@ fn atomic(path: &str, bytes: &[u8]) -> Result<()> {
     result
 }
 fn validated_candidate(scheduled: Option<&str>) -> Result<String> {
+    dns::cache_capacity()?;
     if dns_active() {
         dns::check_rules()?;
         if number("main.dns_port", 1053)? == number("main.socks_port", 10808)? {
@@ -520,7 +516,7 @@ fn check_config() -> Result<String> {
         if !refreshed.insert(missing.0.clone()) {
             return Err(error);
         }
-        let section = missing.0.strip_prefix("subscription_").unwrap_or("main");
+        let section = missing.0.strip_prefix("subscription_").ok_or("invalid subscription snapshot source")?;
         tokio::runtime::Runtime::new()?.block_on(subscription::update_selected(section))?;
     }
 }

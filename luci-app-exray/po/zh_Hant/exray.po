@@ -26,12 +26,6 @@ msgstr "節點分組"
 msgid "Groups"
 msgstr "分組"
 
-msgid "Active group"
-msgstr "啟用的節點群組"
-
-msgid "Use selected node"
-msgstr "使用選定節點"
-
 msgid "Member nodes"
 msgstr "成員節點"
 
@@ -128,15 +122,6 @@ msgstr "啟用 eBPF 接管"
 msgid "LAN interface"
 msgstr "LAN 介面"
 
-msgid "Allow direct fallback after proxy failure"
-msgstr "代理故障時允許降級直連"
-
-msgid "Direct CIDRs / GeoIP categories"
-msgstr "直連 CIDR／GeoIP 分類"
-
-msgid "Blocked CIDRs / GeoIP categories"
-msgstr "封鎖 CIDR／GeoIP 分類"
-
 msgid "Rule databases"
 msgstr "規則資料庫"
 
@@ -151,12 +136,6 @@ msgstr "執行記錄"
 
 msgid "Diagnostics"
 msgstr "故障診斷"
-
-msgid "Advanced settings"
-msgstr "進階設定"
-
-msgid "TUN MTU"
-msgstr "TUN MTU"
 
 msgid "Outbound socket mark (decimal)"
 msgstr "出站 Socket Mark（十進位）"

@@ -81,6 +81,7 @@ return view.extend({
 		const geosite = E('strong');
 		const geoip = E('strong');
 		const ebpfState = E('strong');
+		const offload = E('span');
 		const renderStatus = state => {
 			service.textContent = !state ? _('Status unavailable') :
 				state.running ? _('Running') :
@@ -92,9 +93,15 @@ return view.extend({
 			geosite.textContent = dataStatus(state?.geosite_installed);
 			geoip.textContent = dataStatus(state?.geoip_installed);
 			ebpfState.textContent = !state ? _('Status unavailable') :
-				state.capture_backend === 'tcx-rust-tun' ? 'TCX + xray-rust TUN' :
+				state.capture_backend === 'tcx-rust-tun'
+					? ['TCX + xray-rust TUN', state.capture_interface].filter(Boolean).join(' · ') :
 				state.ebpf_active ? _('接管中（后端未知）') : !state.ebpf_installed ? _('Not installed') :
 				state.ebpf_enabled ? _('未接管') : _('Disabled');
+			const modes = { off: _('关闭'), software: _('软件分载'), hardware: _('硬件分载') };
+			offload.textContent = !state ? _('Status unavailable') :
+				_('配置：%s · 已加载规则：%s').format(
+					modes[state.offload_configured] || _('未知'),
+					modes[state.offload_runtime] || _('未知'));
 		};
 		renderStatus(data[0]);
 		poll.add(() => L.resolveDefault(status(), null).then(renderStatus), 10);
@@ -110,7 +117,7 @@ return view.extend({
 			E('div', { class: 'cbi-page-actions' }, (uci.get('exray','main','enabled') === '1' ? ['start', 'stop', 'restart', 'check', 'subscription_update'] : ['check', 'subscription_update']).map(method =>
 				E('button', { class: 'cbi-button', type: 'button',
 					click: ui.createHandlerFn(this, async () => {
-						if (method === 'subscription_update' && !uci.get('exray','main','subscription_url') && !uci.sections('exray','subscription').length) {
+						if (method === 'subscription_update' && !uci.sections('exray','subscription').length) {
                             ui.addNotification(null, E('p', {}, [
                                 _('Save a subscription URL first.'), ' ',
                                 E('a', {href:L.url('admin','services','exray','nodes','subscriptions')}, _('Subscriptions'))
@@ -136,6 +143,7 @@ return view.extend({
 					row('GeoSite', geosite),
 					row('GeoIP', geoip),
 					row(_('eBPF 接管'), ebpfState),
+					row(_('流量分载'), offload),
 					row(_('Saved service setting'), uci.get('exray', 'main', 'enabled') === '1' ?
 						_('Enabled') : _('Disabled'))
 				])

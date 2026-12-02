@@ -32,7 +32,9 @@ impl Cache {
         let removed = if clear { entries.len() } else { 0 };
         if clear { entries.clear(); }
         serde_json::json!({
-            "success":true, "entries":entries.len(), "capacity":self.capacity, "removed":removed
+            "success":true, "entries":entries.len(), "capacity":self.capacity, "removed":removed,
+            "queries":crate::dns::QUERIES.load(std::sync::atomic::Ordering::Relaxed),
+            "hits":crate::dns::CACHE_HITS.load(std::sync::atomic::Ordering::Relaxed)
         })
     }
 
@@ -79,6 +81,9 @@ impl Cache {
         Some(message)
     }
     pub fn insert(&self, key: Vec<u8>, message: Message) {
+        if self.capacity == 0 {
+            return;
+        }
         if message.truncated()
             || ![ResponseCode::NoError, ResponseCode::NXDomain].contains(&message.response_code())
         {

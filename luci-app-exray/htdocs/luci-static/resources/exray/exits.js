@@ -21,18 +21,6 @@ return baseclass.extend({
             ...nodesById
         ]);
         for (const [id, label] of labels) option.value(id, label);
-        const cfgvalue = option.cfgvalue;
-        const field = option.option;
-        const sectionType = option.section.sectiontype;
-        option.cfgvalue = function(id, ...args) {
-            const value = cfgvalue.call(this, id, ...args);
-            if (args.length) return value;
-            if (value !== 'follow') return value;
-
-            const fallback = this.map.data.sections('exray', sectionType).slice().reverse()
-                .find(section => section.match_all === '1');
-            return fallback?.[field] || 'direct';
-        };
         option.textvalue = function(id) {
             const value = this.cfgvalue(id);
             return labels.get(value) || value;

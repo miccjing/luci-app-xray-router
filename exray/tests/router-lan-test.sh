@@ -23,7 +23,6 @@ trap cleanup EXIT HUP INT TERM
 rm -f "$base/stop" "$base/fault" "$base/resume"
 mkdir -p "$base/lan-config"
 cp "$base/config/exray" "$base/lan-config/exray"
-uci -c "$base/lan-config" set exray.main.mode=tun
 uci -c "$base/lan-config" set exray.main.ebpf_enabled=1
 uci -c "$base/lan-config" set exray.main.lan_interface=br-lan
 uci -c "$base/lan-config" commit exray

@@ -35,10 +35,8 @@ return view.extend({
 			click: ui.createHandlerFn(this, () => update())
 		}, _('更新全部'));
 		const map = new form.Map('exray');
-		const legacy = map.section(form.NamedSection, 'main', 'settings');
-		if (uci.get('exray', 'main', 'subscription_url'))
-			legacy.option(form.Value, 'subscription_url', _('原有订阅链接'));
-		const interval = legacy.option(form.Value, 'subscription_interval', _('更新间隔（秒，0 为关闭，最少 300）'));
+		const settings = map.section(form.NamedSection, 'main', 'settings');
+		const interval = settings.option(form.Value, 'subscription_interval', _('更新间隔（秒，0 为关闭，最少 300）'));
 		interval.datatype = 'uinteger';
 		interval.validate = (id, value) => Number(value) === 0 || Number(value) >= 300 || _('更新间隔至少为 300 秒');
 		interval.default = '0';
@@ -65,11 +63,6 @@ return view.extend({
 			}, _('更新')));
 			return cell;
 		};
-		if (uci.get('exray', 'main', 'subscription_url')) {
-			const button = legacy.option(form.Button, '_update', _('原有订阅'));
-			button.inputtitle = _('更新');
-			button.onclick = () => update('main');
-		}
 		return map.render().then(content => E('div',{},[
 			E('div',{class:'cbi-section'},[
 				E('h3',{},_('当前订阅')),
