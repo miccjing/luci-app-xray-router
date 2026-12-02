@@ -1,5 +1,9 @@
 # eXray for OpenWrt
 
+eXray 是 OpenWrt / ImmortalWrt 的 **LAN 透明代理与 DNS 分流套件**。在 LuCI 配置节点与规则后，路由器可以按规则将局域网连接直连、送往指定代理节点或阻断，客户端可以沿用原来的网络设置。
+
+TCX 负责在指定 LAN 接口接管流量和提前放行可确定的直连连接，其余需要分流判断的流量交给 Rust TUN 和 xray-rust。DNS 规则独立决定查询上游和出口。LuCI 的「服务 → eXray」集中提供节点与订阅、分流、DNS 缓存、定时切换、状态和日志。
+
 把本目录放到 OpenWrt 或 ImmortalWrt 源码树的 `package/package-exray/`。
 
 | 包 | 用途 |
@@ -7,6 +11,7 @@
 | [exray](exray/README.md) | Rust 服务、TCX LAN 接管、DNS 与规则配置 |
 | [luci-app-exray](luci-app-exray/README.md) | 节点、分流、DNS、日志和运行状态界面 |
 | [xray-rust](xray-rust/Makefile) | 固定版本的上游核心和本地交叉编译补丁 |
+| [v2ray-geodata](v2ray-geodata/Makefile) | 构建 GeoIP 和 GeoSite 数据包，供 IP 分类和域名规则匹配 |
 
 在固件源码根目录运行 `make menuconfig`，选择 `luci-app-exray`，再按需编译：
 
