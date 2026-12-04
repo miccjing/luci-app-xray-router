@@ -46,8 +46,6 @@ return view.extend({
 		subscriptions.option(form.Value, 'label', _('名称（节点分组）')).rmempty = false;
 		const url = subscriptions.option(form.Value, 'url', _('订阅链接'));
 		url.rmempty = false;
-		url.password = true;
-		url.textvalue = id => uci.get('xray-router', id, 'url') ? '••••••••' : null;
 		url.validate = (id, value) => {
 			try {
 				const parsed = new URL(value);

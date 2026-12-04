@@ -221,29 +221,49 @@ fn route_node(routes: &mut std::collections::BTreeMap<String,Value>, id: &str) -
             }
             Ok(routes[id]["tag"].clone())
 }
+// Convert the router's local YYYYDDDHHMM clock to a continuous minute count.
+fn local_minute(value: &str) -> Option<u64> {
+    if value.len() != 11 || !value.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let year = value[..4].parse::<u64>().ok()?.checked_sub(1)?;
+    let day = value[4..7].parse::<u64>().ok()?;
+    let hour = value[7..9].parse::<u64>().ok()?;
+    let minute = value[9..].parse::<u64>().ok()?;
+    if !(1..=366).contains(&day) || hour >= 24 || minute >= 60 {
+        return None;
+    }
+    let days = year * 365 + year / 4 - year / 100 + year / 400 + day - 1;
+    Some(days * 1440 + hour * 60 + minute)
+}
+
 fn scheduled_node() -> Result<Option<String>> {
     if get("main.node_schedule_enabled") != "1" {
         return Ok(None);
     }
-    let now = command("date", &["+%H:%M"])?;
-    let minute = |value: &str| -> Option<u16> {
+    let clock = command("date", &["+%Y%j%H%M"])?;
+    let now = local_minute(clock.trim()).ok_or("invalid system time")?;
+    let manual = local_minute(&get("main.manual_node_minute"));
+    let minute = |value: &str| -> Option<u64> {
         if value.len() != 5 { return None; }
         let (hour, minute) = value.split_once(':')?;
-        let (hour, minute) = (hour.parse::<u16>().ok()?, minute.parse::<u16>().ok()?);
+        let (hour, minute) = (hour.parse::<u64>().ok()?, minute.parse::<u64>().ok()?);
         (hour < 24 && minute < 60).then_some(hour * 60 + minute)
     };
-    let now = minute(now.trim()).ok_or("invalid system time")?;
     let mut selected = None;
     let mut best = 1440;
     for section in sections("node_schedule") {
         let time = minute(&get(&format!("{section}.time"))).ok_or("invalid node schedule time")?;
-        let age = (now + 1440 - time) % 1440;
+        let age = (now % 1440 + 1440 - time) % 1440;
         if age < best {
             let node = get(&format!("{section}.node"));
             if node.is_empty() { return Err("missing scheduled node".into()); }
             selected = Some(node);
             best = age;
         }
+    }
+    if manual.is_some_and(|manual| manual <= now && now - manual <= best) {
+        return Ok(None);
     }
     Ok(selected)
 }

@@ -7,7 +7,11 @@ boolean() {
 
 case "$1:$2" in
 	list:)
-		printf '%s\n' '{"status":{},"start":{},"stop":{},"restart":{},"check":{},"statistics":{},"dns_cache_status":{},"dns_cache_clear":{},"subscription_update":{"section":"String"},"subscription_status":{},"diagnostics":{},"connections":{},"logs":{},"geodata":{},"node_get":{"node":"String"},"node_list":{},"node_import":{"content":"String"},"node_test":{"node":"String"},"node_ping":{"node":"String"}}'
+		printf '%s\n' '{"status":{},"local_minute":{},"start":{},"stop":{},"restart":{},"check":{},"statistics":{},"dns_cache_status":{},"dns_cache_clear":{},"subscription_update":{"section":"String"},"subscription_status":{},"diagnostics":{},"connections":{},"logs":{},"geodata":{},"node_get":{"node":"String"},"node_list":{},"node_import":{"content":"String"},"node_test":{"node":"String"},"node_ping":{"node":"String"}}'
+		;;
+	call:local_minute)
+		minute=$(date +%Y%j%H%M) || exit 1
+		printf '{"minute":"%s"}\n' "$minute"
 		;;
 	call:status)
 		IFS= read -r request || :

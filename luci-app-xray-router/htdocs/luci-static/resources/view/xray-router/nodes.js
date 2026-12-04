@@ -6,6 +6,7 @@
 'require uci';
 
 const status = rpc.declare({object:'luci.xray-router', method:'status', expect:{'':{}}});
+const localMinute = rpc.declare({object:'luci.xray-router', method:'local_minute', expect:{minute:''}});
 const list = rpc.declare({object:'luci.xray-router', method:'node_list', expect:{'':{nodes:[]}}});
 const getNode = rpc.declare({object:'luci.xray-router', method:'node_get', params:['node'], expect:{'':{}}});
 const testNode = rpc.declare({object:'luci.xray-router', method:'node_test', params:['node'], expect:{'':{}}});
@@ -29,11 +30,10 @@ return view.extend({
 	},
 
 	async selectDefault(node) {
-		if (uci.get('xray-router', 'main', 'node_schedule_enabled') === '1') {
-			if (!window.confirm(_('定时切换已启用。暂停定时切换并立即应用手动选择？')))
-				return;
-			uci.set('xray-router', 'main', 'node_schedule_enabled', '0');
-		}
+		const minute = await localMinute();
+		if (!/^\d{11}$/.test(minute))
+			throw new Error(_('无法读取路由器时间'));
+		uci.set('xray-router', 'main', 'manual_node_minute', minute);
 		if (node?.type === 'group') {
 			uci.set('xray-router', 'main', 'group', node.id);
 		} else {
@@ -430,7 +430,7 @@ return view.extend({
 					runs.set(node, {ping:ping.run, connection:connection.run});
 					actions.push(ping.element, connection.element);
 				}
-				if (!active)
+				if (!active || data[2].scheduled)
 					actions.push(this.button(_('设为默认'), () => this.selectDefault(node)));
 				if (active) actions.push(this.button(_('取消默认'), () => {
 					ui.showModal(_('取消默认'), [

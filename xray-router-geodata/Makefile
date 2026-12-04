@@ -5,7 +5,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=xray-router-geodata
-PKG_VERSION:=2026.11.26
+PKG_VERSION:=2026.12.03
 PKG_RELEASE:=1
 PKG_LICENSE:=CC-BY-SA-4.0 AND MIT
 
@@ -20,13 +20,13 @@ define Download/geoip
   HASH:=9dc8e7de8db8300ce27b606f4a30632265713d2f33bcc568c0d2c44c825c8687
 endef
 
-GEOSITE_VER:=202611262204
+GEOSITE_VER:=202612032204
 GEOSITE_FILE:=xray-router-geosite.dat.$(GEOSITE_VER)
 define Download/geosite
   URL:=https://github.com/Loyalsoldier/v2ray-rules-dat/releases/download/$(GEOSITE_VER)/
   URL_FILE:=geosite.dat
   FILE:=$(GEOSITE_FILE)
-  HASH:=3f0a3587c23ad94855c839bf5429ffbd7aba752d14757f2ebc340cb262395624
+  HASH:=588e797a3ea26dabfe6f3795a06c53568746297a89528534b53214f7b89bfece
 endef
 
 $(eval $(call Download,geoip))
