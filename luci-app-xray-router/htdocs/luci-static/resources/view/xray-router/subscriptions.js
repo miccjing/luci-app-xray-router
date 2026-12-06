@@ -19,11 +19,14 @@ return view.extend({
 			updating = true;
 			status.textContent = _('正在更新订阅…');
 			try {
-				const result = await subscription.update(section);
+				const result = await subscription.update(section, waiting => {
+					status.textContent = waiting ? _('已有订阅更新正在运行，正在等待…') : _('正在更新订阅…');
+				});
 				const data = await listNodes();
 				const count = (data.nodes || []).filter(node => node.source?.startsWith('subscription')).length;
 				status.textContent = result.success
-					? _('更新完成，已加载 %d 个订阅节点').format(count)
+					? (result.joined ? _('现有更新已完成，已加载 %d 个订阅节点') :
+						_('更新完成，已加载 %d 个订阅节点')).format(count)
 					: _('部分或全部订阅更新失败，失败的订阅保留原节点。');
 			} catch (error) {
 				status.textContent = _('无法读取订阅更新状态：%s').format(error.message);

@@ -16,17 +16,28 @@ const status = rpc.declare({
 });
 
 return baseclass.extend({
-	async update(section = '') {
+	async update(section = '', onWaiting = () => {}) {
+		const wait = async result => {
+			const deadline = performance.now() + 310_000;
+			while (result.running) {
+				if (performance.now() >= deadline)
+					throw new Error(_('Timed out waiting for the subscription update.'));
+				await new Promise(resolve => window.setTimeout(resolve, 1000));
+				result = await status();
+			}
+			return result;
+		};
 		let result = await start(section);
-		if (result.busy)
-			throw new Error(_('A subscription update is already running.'));
-		const deadline = performance.now() + 310_000;
-		while (result.running) {
-			if (performance.now() >= deadline)
-				throw new Error(_('Timed out waiting for the subscription update.'));
-			await new Promise(resolve => window.setTimeout(resolve, 1000));
-			result = await status();
+		if (result.busy) {
+			onWaiting(true);
+			await wait({running:true});
+			onWaiting(false);
+			result = await start(section);
+			if (result.busy) {
+				onWaiting(true);
+				return {...await wait({running:true}), joined:true};
+			}
 		}
-		return result;
+		return wait(result);
 	}
 });

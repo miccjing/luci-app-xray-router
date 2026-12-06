@@ -25,13 +25,21 @@ reload_service() {
 		return
 	fi
 	/etc/init.d/xray-router enabled || /etc/init.d/xray-router enable
+	if [ "$1" != force ]; then
+		/usr/bin/xray-router switch-node
+		case "$?" in
+			0) return 0 ;;
+			3) ;;
+			*) return 1 ;;
+		esac
+	fi
 	/usr/bin/xray-router check --refresh-missing || return 1
 	stop
 	start
 }
 
 restart() {
-	reload_service
+	reload_service force
 }
 
 service_stopped() {

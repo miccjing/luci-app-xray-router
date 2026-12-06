@@ -19,8 +19,11 @@ mod system;
 mod ip_direct;
 use std::{
     env, fs,
-    io::{self, Write},
-    os::unix::fs::{OpenOptionsExt, PermissionsExt},
+    io::{self, Read, Write},
+    os::unix::{
+        fs::{OpenOptionsExt, PermissionsExt},
+        net::{UnixListener, UnixStream},
+    },
     process::{Command, Stdio},
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -32,6 +35,7 @@ use std::{
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const RUN: &str = "/var/run/xray-router";
+const SWITCH_SOCKET: &str = "/var/run/xray-router/switch.sock";
 struct ManagedChild(std::process::Child, Option<thread::JoinHandle<()>>);
 impl std::ops::Deref for ManagedChild {
     type Target = std::process::Child;
@@ -177,6 +181,10 @@ fn node_outbound(node: &str) -> Result<Value> {
             if node::fingerprint(node)? == hash {
                 return Ok(node.clone());
             }
+        }
+        let mut matching = nodes.iter().filter(|node| node::previous_share_ids(node).is_ok_and(|ids| ids.iter().any(|id| id == hash)));
+        if let Some(node) = matching.next().filter(|_| matching.next().is_none()) {
+            return Ok(node.clone());
         }
         if source != "imported" && !subscription::has_runtime_snapshot(source) {
             return Err(subscription::MissingSnapshot(source.to_owned()).into());
@@ -652,12 +660,41 @@ fn launch_replacement(path: &str, listener: std::net::SocketAddr)
     Ok((child, engine))
 }
 
-fn active_state(scheduled: Option<&str>) -> Result<system::Ready> {
-    let (node, group) = match scheduled {
+fn node_selection(scheduled: Option<&str>) -> (String, String) {
+    match scheduled {
         Some(node) => (node.to_owned(), String::new()),
         None => (get("main.node"), get("main.group")),
+    }
+}
+
+fn active_state(selection: &(String, String), scheduled: bool) -> Result<system::Ready> {
+    let (node, group) = selection;
+    system::Ready::new(if group.is_empty() { node } else { "" }, group, scheduled)
+}
+
+fn without_node_selection(config: &str) -> Vec<&str> {
+    config.lines().filter(|line| {
+        !matches!(line.split_once('=').map(|(key, _)| key), Some(
+            "xray-router.main.node" | "xray-router.main.group" | "xray-router.main.manual_node_minute"
+        ))
+    }).collect()
+}
+
+fn request_node_switch() -> Result<bool> {
+    let mut socket = match UnixStream::connect(SWITCH_SOCKET) {
+        Ok(socket) => socket,
+        Err(error) if matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused) =>
+            return Ok(false),
+        Err(error) => return Err(error.into()),
     };
-    system::Ready::new(if group.is_empty() { &node } else { "" }, &group, scheduled.is_some())
+    socket.set_read_timeout(Some(Duration::from_secs(60)))?;
+    let mut status = [0];
+    socket.read_exact(&mut status)?;
+    match status[0] {
+        b'0' => Ok(true),
+        b'3' => Ok(false),
+        _ => Err("node switch failed; see Xray Router logs".into()),
+    }
 }
 
 fn run() -> Result<()> {
@@ -679,7 +716,9 @@ fn run() -> Result<()> {
     for sig in [signal_hook::consts::SIGTERM, signal_hook::consts::SIGINT] {
         signal_hook::flag::register(sig, Arc::clone(&stop))?;
     }
+    let mut applied_config = uci_output(&["-q", "-X", "show", "xray-router"]);
     let mut scheduled = scheduled_node()?;
+    let mut selection = node_selection(scheduled.as_deref());
     let path = prepare(true, scheduled.as_deref())?;
     let runtime = tokio::runtime::Runtime::new()?;
     let mut child = spawn_core(&path, get("main.ebpf_enabled") == "1")?;
@@ -720,7 +759,10 @@ fn run() -> Result<()> {
     } else { None };
     let mut engine = attach_capture(&path)?;
     recovery.commit()?;
-    let mut ready = Some(active_state(scheduled.as_deref())?);
+    let _ = fs::remove_file(SWITCH_SOCKET);
+    let switch_socket = UnixListener::bind(SWITCH_SOCKET)?;
+    switch_socket.set_nonblocking(true)?;
+    let mut ready = Some(active_state(&selection, scheduled.is_some())?);
     let mut next_schedule_check = std::time::Instant::now() + Duration::from_secs(15);
     system::event_detail("service_started", if engine.is_some() {
         "TCX + xray-rust TUN"
@@ -738,16 +780,44 @@ fn run() -> Result<()> {
             let _ = child.wait();
             return Err("DNS engine stopped".into());
         }
-        if std::time::Instant::now() >= next_schedule_check {
+        let mut request = match switch_socket.accept() {
+            Ok((socket, _)) => Some(socket),
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => None,
+            Err(error) => return Err(error.into()),
+        };
+        let manual = request.is_some();
+        if manual || std::time::Instant::now() >= next_schedule_check {
             next_schedule_check = std::time::Instant::now() + Duration::from_secs(15);
+            let current_config = manual.then(|| uci_output(&["-q", "-X", "show", "xray-router"]));
+            if let Some(current) = &current_config {
+                if current.is_empty() || applied_config.is_empty() || *current == applied_config
+                    || without_node_selection(current) != without_node_selection(&applied_config)
+                {
+                    if let Some(mut socket) = request.take() {
+                        let _ = socket.write_all(b"3");
+                    }
+                    continue;
+                }
+            }
+            let event = if manual { "manual_node_switched" } else { "scheduled_node_switched" };
+            let failure = if manual { "manual_node_switch_failed" } else { "scheduled_node_switch_failed" };
+            let mut reply = b"0";
             let next = scheduled_node().and_then(|next| {
-                if next == scheduled {
+                let next_selection = node_selection(next.as_deref());
+                if next == scheduled && (!manual || next_selection == selection) {
                     return Ok(None);
                 }
-                Ok(Some((validated_candidate(next.as_deref())?, next)))
+                let candidate = validated_candidate(next.as_deref())?;
+                if current_config.as_ref().is_some_and(|current|
+                    uci_output(&["-q", "-X", "show", "xray-router"]) != *current)
+                {
+                    let _ = fs::remove_file(candidate);
+                    return Err("settings changed during node switch".into());
+                }
+                Ok(Some((candidate, next, next_selection)))
             });
             match next {
-                Ok(Some((candidate, next))) => {
+                Ok(Some((candidate, next, next_selection))) => {
                     // The child owns its TUN FD and listener ports. Keep the
                     // manager and DNS alive while replacing the child.
                     drop(ready.take());
@@ -764,23 +834,32 @@ fn run() -> Result<()> {
                             (child, engine) = replacement;
                             last_traffic = None;
                             scheduled = next;
-                            system::event("scheduled_node_switched");
+                            selection = next_selection;
+                            system::event(event);
                         }
                         Err(error) => {
                             let _ = fs::remove_file(&candidate);
-                            system::event_detail("scheduled_node_switch_failed", &error.to_string());
+                            reply = b"1";
+                            system::event_detail(failure, &error.to_string());
                             (child, engine) = launch_replacement(&path, api)
                                 .map_err(|error| format!("could not restore previous core after scheduled switch: {error}"))?;
                             next_schedule_check += Duration::from_secs(45);
                         }
                     }
-                    ready = Some(active_state(scheduled.as_deref())?);
+                    ready = Some(active_state(&selection, scheduled.is_some())?);
                 }
                 Ok(None) => {}
                 Err(error) => {
-                    system::event_detail("scheduled_node_switch_failed", &error.to_string());
+                    reply = b"1";
+                    system::event_detail(failure, &error.to_string());
                     next_schedule_check += Duration::from_secs(45);
                 }
+            }
+            if let Some(mut socket) = request {
+                if reply == b"0" {
+                    applied_config = current_config.unwrap();
+                }
+                let _ = socket.write_all(reply);
             }
         }
         if tick.is_multiple_of(20) {
@@ -816,6 +895,7 @@ fn run() -> Result<()> {
         thread::sleep(Duration::from_millis(250));
     }
     drop(ready);
+    let _ = fs::remove_file(SWITCH_SOCKET);
     if let Some(network) = network.as_mut() { network.clean_stop(); }
     // Reap the dedicated child before procd stops this instance.
     let _ = child.kill();
@@ -827,6 +907,11 @@ fn run() -> Result<()> {
 fn main() {
     let action = env::args().nth(1).unwrap_or_else(|| "help".into());
     let result = match action.as_str() {
+        "switch-node" => match request_node_switch() {
+            Ok(true) => Ok(()),
+            Ok(false) => std::process::exit(3),
+            Err(error) => Err(error),
+        },
         "run" => run().inspect_err(|error| {
             system::event_detail("service_failed", &error.to_string());
         }),
@@ -960,6 +1045,15 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn manual_switch_accepts_only_selection_changes() {
+        let previous = "xray-router.main=settings\nxray-router.main.node='old'\nxray-router.main.socks_port='10808'\n";
+        let next = "xray-router.main=settings\nxray-router.main.socks_port='10808'\nxray-router.main.group='new'\nxray-router.main.manual_node_minute='20263401530'\n";
+        assert_eq!(super::without_node_selection(previous), super::without_node_selection(next));
+        assert_ne!(super::without_node_selection(previous),
+            super::without_node_selection(&next.replace("10808", "10809")));
+    }
+
     #[test]
     fn atomic_replaces_and_restricts_permissions() {
         use std::{fs, os::unix::fs::PermissionsExt};
