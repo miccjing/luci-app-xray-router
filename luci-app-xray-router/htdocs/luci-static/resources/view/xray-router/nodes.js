@@ -530,7 +530,9 @@ return view.extend({
 			display(chainFields, isChain && !currentFront);
 			display(basic, showBasic);
 			if (!showBasic) jsonDetails.open = true;
-			secretTitle.textContent = ['vless','vmess'].includes(name) ? _('节点 ID')
+			const usesNodeId = ['vless','vmess'].includes(name);
+			secret.type = usesNodeId ? 'text' : 'password';
+			secretTitle.textContent = usesNodeId ? _('节点 ID')
 				: wireguard ? _('私钥') : _('密码');
 			display(wireguardFields, wireguard);
 			display(serverField, !wireguard);
