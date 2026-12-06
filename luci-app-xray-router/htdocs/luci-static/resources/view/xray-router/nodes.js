@@ -12,6 +12,10 @@ const getNode = rpc.declare({object:'luci.xray-router', method:'node_get', param
 const testNode = rpc.declare({object:'luci.xray-router', method:'node_test', params:['node'], expect:{'':{}}});
 const pingNode = rpc.declare({object:'luci.xray-router', method:'node_ping', params:['node'], expect:{'':{}}});
 const importNodes = rpc.declare({object:'luci.xray-router', method:'node_import', params:['content'], expect:{'':{}}});
+const nodeSection = id => id.startsWith('@') ? id.slice(1).replace(':', '_') : id;
+const chainOf = value => (value || '').split(/\s+/).filter(Boolean);
+const frontProxyOf = id => uci.get('xray-router', nodeSection(id), 'front_proxy') || '';
+const canUseFrontProxy = protocol => ['vless','vmess','trojan','shadowsocks','socks','http'].includes(protocol);
 const protocols = ['vless', 'vmess', 'trojan', 'shadowsocks', 'socks', 'http', 'wireguard', 'hysteria', 'masque'];
 
 return view.extend({
@@ -45,27 +49,48 @@ return view.extend({
 	},
 
 	editor(entries, entry) {
-		const kind = E('select', {class:'cbi-input-select', disabled:entry ? true : null}, [
-			E('option', {value:'node'}, 'Xray'),
-			E('option', {value:'group'}, _('Xray 负载均衡'))
-		]);
-		if (entry?.type === 'group') kind.value = 'group';
+		const isExistingGroup = entry?.type === 'group';
+		const isExistingChain = !!entry?.chainMembers?.length;
+		const currentFront = entry && !isExistingGroup ? frontProxyOf(entry.id) : '';
+		const kinds = [];
+		if (!isExistingGroup && !isExistingChain) kinds.push(E('option', {value:'node'}, 'Xray'));
+		if (!entry || isExistingChain || currentFront) kinds.push(E('option', {value:'chain'}, _('链式代理')));
+		if (!entry || isExistingGroup) kinds.push(E('option', {value:'group'}, _('Xray 负载均衡')));
+		const kind = E('select', {class:'cbi-input-select', disabled:isExistingGroup || isExistingChain ? true : null}, kinds);
+		if (currentFront) kind.value = 'chain';
 		const label = E('input', {type:'text', value:entry?.label || '', required:true});
-		const protocol = E('select', {class:'cbi-input-select'}, protocols.slice(0, 6).map(p => E('option', {value:p}, p)));
+		const protocol = E('select', {class:'cbi-input-select'}, protocols.map(p => E('option', {value:p}, p)));
 		const server = E('input', {type:'text'});
 		const port = E('input', {type:'number', min:1, max:65535, value:443});
 		const account = E('input', {type:'text'});
 		const secret = E('input', {type:'password'});
-		const cipher = E('input', {type:'text', value:'aes-128-gcm'});
-		const transport = E('select', {}, ['tcp','ws','grpc','xhttp','httpupgrade'].map(value => E('option', {value}, value)));
-		const security = E('select', {}, ['none','tls','reality'].map(value => E('option', {value}, value)));
+		const cipher = E('select');
+		const transport = E('select');
+		const security = E('select');
+		const encryptionMode = E('select', {}, [
+			E('option', {value:'none'}, _('关闭')),
+			E('option', {value:'custom'}, 'ML-KEM-768 + X25519')
+		]);
+		const encryption = E('input', {type:'text', placeholder:'mlkem768x25519plus.…', spellcheck:false});
+		const endpoint = E('input', {type:'text', placeholder:'example.com:51820'});
+		const peerKey = E('input', {type:'text'});
+		const tunnelAddresses = E('input', {type:'text'});
+		const allowedIPs = E('input', {type:'text'});
+		const xhttpMode = E('select', {}, ['auto','packet-up','stream-up','stream-one']
+			.map(value => E('option', {value}, value)));
 		const serverName = E('input', {type:'text'});
 		const path = E('input', {type:'text'});
 		const host = E('input', {type:'text'});
 		const fingerprint = E('input', {type:'text', placeholder:'chrome'});
 		const publicKey = E('input', {type:'text'});
-		const shortId = E('input', {type:'text'});
-		const flow = E('input', {type:'text', placeholder:'xtls-rprx-vision'});
+		const shortId = E('input', {type:'text', maxlength:16, spellcheck:false});
+		const mldsa = E('input', {type:'text', spellcheck:false});
+		const spider = E('input', {type:'text', placeholder:'/'});
+		const alpn = E('input', {type:'text', placeholder:'h2, http/1.1'});
+		const verifyName = E('input', {type:'text'});
+		const certificatePin = E('input', {type:'text', spellcheck:false});
+		const flow = E('select', {}, ['', 'xtls-rprx-vision', 'xtls-rprx-vision-udp443']
+			.map(value => E('option', {value}, value || _('None'))));
 		const json = E('textarea', {rows:12, style:'width:100%'}, entry?.outbound ? JSON.stringify(entry.outbound, null, 2) : '');
 		const field = (title, input) => E('label', {
 			class:'cbi-value',
@@ -79,18 +104,99 @@ return view.extend({
 		const secretField = field(secretTitle, secret);
 		const cipherField = field(_('加密方式'), cipher);
 		const flowField = field('Flow', flow);
-		const pathField = field(_('路径 / 服务名'), path);
+		const pathTitle = E('span');
+		const pathField = field(pathTitle, path);
+		const masqueHttp = E('select', {}, ['h3','h2'].map(value => E('option', {value}, value)));
+		const masqueHttpField = field(_('MASQUE HTTP 版本'), masqueHttp);
 		const hostField = field('Host', host);
 		const sniField = field('SNI', serverName);
 		const fingerprintField = field(_('指纹'), fingerprint);
 		const publicKeyField = field(_('REALITY 公钥'), publicKey);
 		const shortIdField = field(_('REALITY Short ID'), shortId);
-		const basic = E('div', {}, [
-			section(_('连接'), [field(_('协议'), protocol), field(_('服务器'), server), field(_('端口'), port)]),
-			section(_('认证'), [accountField, secretField, cipherField, flowField]),
-			section(_('传输与安全'), [field(_('传输'), transport), pathField, hostField,
-				field(_('传输安全'), security), sniField, fingerprintField, publicKeyField, shortIdField])
+		const serverField = field(_('服务器'), server);
+		const portField = field(_('端口'), port);
+		const encryptionModeField = field(_('VLESS 后量子加密'), encryptionMode);
+		const encryptionField = field(_('VLESS 客户端加密串'), encryption);
+		encryption.title = _('填写与服务器配置匹配的完整客户端 encryption 值');
+		const realityOptions = [
+			{input:mldsa, key:'mldsa65Verify', row:field(_('REALITY ML-DSA-65 验证公钥'), mldsa)},
+			{input:spider, key:'spiderX', row:field(_('REALITY 初始路径'), spider)}
+		];
+		const tlsOptions = [
+			{input:alpn, key:'alpn', row:field(_('TLS ALPN（逗号分隔）'), alpn)},
+			{input:verifyName, key:'verifyPeerCertByName', row:field(_('TLS 证书校验名称'), verifyName)},
+			{input:certificatePin, key:'pinnedPeerCertSha256', row:field(_('TLS 证书 SHA-256 指纹'), certificatePin)}
+		];
+		const modeField = field(_('XHTTP 模式'), xhttpMode);
+		const wireguardFields = section('WireGuard', [
+			field(_('对端地址和端口'), endpoint), field(_('对端公钥'), peerKey),
+			field(_('隧道地址（逗号分隔）'), tunnelAddresses),
+			field(_('允许的 IP 网段（逗号分隔）'), allowedIPs)
 		]);
+		const transportField = field(_('传输'), transport);
+		const securityField = field(_('传输安全'), security);
+		const streamFields = section(_('传输与安全'), [transportField, pathField, hostField, modeField,
+			securityField, masqueHttpField, sniField, fingerprintField, publicKeyField, shortIdField,
+			...realityOptions.map(option => option.row), ...tlsOptions.map(option => option.row)]);
+		const validFront = id => {
+			const seen = new Set([entry?.id]);
+			while (id) {
+				if (seen.has(id) || seen.size >= 8 || !entries.some(node => node.type === 'node' && node.id === id))
+					return false;
+				seen.add(id);
+				id = frontProxyOf(id);
+			}
+			return true;
+		};
+		const frontProxy = E('select', {}, [
+			E('option', {value:''}, _('None')),
+			...entries.filter(node => node.type === 'node' && !node.chainMembers?.length && validFront(node.id))
+				.map(node => E('option', {value:node.id}, node.label || node.id))
+		]);
+		const frontProxyField = field(_('前置代理'), frontProxy);
+		const basic = E('div', {}, [
+			section(_('连接'), [field(_('协议'), protocol), serverField, portField]),
+			section(_('认证'), [accountField, secretField, cipherField, encryptionModeField, encryptionField, flowField]),
+			wireguardFields, streamFields
+		]);
+		const orderedMembers = [...(entry?.chainMembers || [])];
+		const availableMembers = entries.filter(node => node.type === 'node' && node.id !== entry?.id &&
+			!node.chainMembers?.length && !frontProxyOf(node.id));
+		const chainList = E('div', {style:'max-height:16em;overflow:auto'});
+		const availableList = E('div', {style:'max-height:16em;overflow:auto'});
+		const chainFields = E('div', {}, [
+			field(_('可用节点'), availableList),
+			field(_('链路顺序（首跳 → 出口）'), chainList)
+		]);
+		const refreshChain = () => {
+			chainList.replaceChildren(...orderedMembers.map((id, index) => {
+				const move = direction => {
+					const destination = index + direction;
+					[orderedMembers[index], orderedMembers[destination]] = [orderedMembers[destination], id];
+					refreshChain();
+				};
+				const name = availableMembers.find(node => node.id === id)?.label || id;
+				return E('div', {}, [
+					E('span', {style:'margin-inline-end:.5em'}, name),
+					E('button', {type:'button', disabled:index === 0 || null, 'aria-label':_('上移'),
+						click:() => move(-1)}, '↑'),
+					E('button', {type:'button', disabled:index === orderedMembers.length - 1 || null, 'aria-label':_('下移'),
+						click:() => move(1)}, '↓'),
+					this.button(_('移除'), () => { orderedMembers.splice(index, 1); refreshChain(); })
+				]);
+			}));
+			availableList.replaceChildren(...availableMembers.map(node => {
+				const input = E('input', {type:'checkbox'});
+				input.checked = orderedMembers.includes(node.id);
+				input.addEventListener('change', () => {
+					if (input.checked) orderedMembers.push(node.id);
+					else orderedMembers.splice(orderedMembers.indexOf(node.id), 1);
+					refreshChain();
+				});
+				return field(node.label || node.id, input);
+			}));
+		};
+		refreshChain();
 		const memberOptions = entries.filter(n => n.type === 'node').map(n => {
 			const input = E('input', {type:'checkbox', value:n.id});
 			input.checked = entry?.members?.includes(n.id) || false;
@@ -112,37 +218,88 @@ return view.extend({
 		const nodeFields = E('div', {}, [basic, jsonDetails, jsonStatus]);
 		const changed = new Set();
 		let original = null;
-		const common = protocols.slice(0, 6);
+		const aliases = {raw:'tcp', websocket:'ws', splithttp:'xhttp', mkcp:'kcp'};
+		const networkOf = stream => stream.method || stream.network || 'tcp';
+		const normalized = value => aliases[value] || value;
+		const targetOf = settings => settings?.address != null ? settings :
+			settings?.vnext?.[0] || settings?.servers?.[0];
+		const transportKeys = {tcp:['rawSettings','tcpSettings'], xhttp:['xhttpSettings','splithttpSettings']};
+		const transportKey = (network, stream) => {
+			const keys = transportKeys[network] || [network + 'Settings'];
+			return keys.find(key => stream[key] != null) || keys[0];
+		};
+		const splitList = value => value.split(',').map(item => item.trim()).filter(Boolean);
+		const hasAccount = name => ['socks','http','masque'].includes(name);
+		const hasEncryption = () => encryptionMode.value === 'custom';
+		const vlessEncryption = () => {
+			if (!hasEncryption()) return 'none';
+			const value = encryption.value.trim();
+			if (!value.startsWith('mlkem768x25519plus.'))
+				throw new Error(_('请填写完整的 VLESS 后量子加密串'));
+			return value;
+		};
+		const canUseFlow = () => protocol.value === 'vless' &&
+			((transport.value === 'tcp' && security.value !== 'none') || hasEncryption());
+		const saveSecurityOptions = (options, fields, onlyChanged = false) => {
+			for (const {input, key, row} of fields) {
+				if (row.style.display === 'none' || (onlyChanged && !changed.has(input))) continue;
+				const value = input.value.trim();
+				if (key === 'spiderX' && value && !value.startsWith('/'))
+					throw new Error(_('REALITY 初始路径须以 / 开头'));
+				if (value) options[key] = key === 'alpn' ? splitList(value) : value;
+				else delete options[key];
+			}
+		};
+		const replaceOptions = (select, choices, fallback) => {
+			const current = select.value;
+			select.replaceChildren(...choices.map(value => E('option', {value}, value)));
+			select.value = choices.includes(current) ? current : fallback || choices[0] || '';
+		};
 		const optionValue = (select, value) => {
 			if (![...select.options].some(option => option.value === value))
 				select.appendChild(E('option', {value}, value));
 			select.value = value;
 		};
+		if (currentFront) optionValue(frontProxy, currentFront);
 		const showConfig = config => {
 			original = config;
 			changed.clear();
 			const settings = config.settings || {};
 			const stream = config.streamSettings || {};
-			const target = settings.vnext?.[0] || settings.servers?.[0] || {};
-			const user = target.users?.[0] || {};
-			const network = stream.network || 'tcp';
+			const target = targetOf(settings) || {};
+			const user = target === settings ? target : target.users?.[0] || {};
+			const network = normalized(networkOf(stream));
 			const auth = stream[stream.security + 'Settings'] || {};
-			const transportSettings = stream[network + 'Settings'] || {};
+			const transportSettings = stream[transportKey(network, stream)] || {};
 			optionValue(protocol, config.protocol || 'vless');
 			optionValue(transport, network);
 			optionValue(security, stream.security || 'none');
 			server.value = target.address || '';
 			port.value = target.port || '';
-			account.value = user.user || '';
-			secret.value = user.id ?? user.pass ?? target.password ?? '';
-			cipher.value = target.method || '';
-			flow.value = user.flow || '';
+			account.value = (config.protocol === 'masque' ? transportSettings.user : user.user) || '';
+			secret.value = user.id ?? user.pass ?? target.password ?? settings.secretKey ??
+				transportSettings.auth ?? transportSettings.pass ?? '';
+			optionValue(cipher, (config.protocol === 'vmess' ? user.security : target.method) ||
+				(config.protocol === 'vmess' ? 'auto' : 'aes-128-gcm'));
+			optionValue(flow, user.flow || '');
+			optionValue(xhttpMode, transportSettings.mode || 'auto');
+			encryption.value = user.encryption === 'none' ? '' : user.encryption || '';
+			encryptionMode.value = encryption.value ? 'custom' : 'none';
+			endpoint.value = settings.peers?.[0]?.endpoint || '';
+			peerKey.value = settings.peers?.[0]?.publicKey || '';
+			tunnelAddresses.value = settings.address instanceof Array ? settings.address.join(', ') : '';
+			allowedIPs.value = settings.peers?.[0]?.allowedIPs?.join(', ') || '';
 			path.value = transportSettings.serviceName ?? transportSettings.path ?? '';
-			host.value = transportSettings.headers?.Host ?? transportSettings.host ?? '';
+			host.value = transportSettings.authority ?? transportSettings.host ?? transportSettings.headers?.Host ?? '';
 			serverName.value = auth.serverName || '';
 			fingerprint.value = auth.fingerprint || '';
 			publicKey.value = auth.password ?? auth.publicKey ?? '';
 			shortId.value = auth.shortId || '';
+			for (const {input, key} of [...realityOptions, ...tlsOptions]) {
+				const value = auth[key];
+				input.value = Array.isArray(value) ? value.join(', ') : value ?? '';
+			}
+			masqueHttp.value = auth.alpn?.includes('h2') && !auth.alpn.includes('h3') ? 'h2' : 'h3';
 		};
 		if (entry?.outbound) showConfig(entry.outbound);
 
@@ -153,43 +310,101 @@ return view.extend({
 				throw new Error(_('请输入有效端口'));
 			const config = JSON.parse(JSON.stringify(original));
 			const name = config.protocol;
-			const target = config.settings.vnext?.[0] || config.settings.servers?.[0];
+			const target = targetOf(config.settings);
 			const sync = (input, owner, key, transform = value => value.trim()) => {
-				if (changed.has(input)) owner[key] = transform(input.value);
+				if (changed.has(input) && !input.closest('label')?.style.getPropertyValue('display'))
+					owner[key] = transform(input.value);
 			};
+			if (name === 'wireguard') {
+				sync(secret, config.settings, 'secretKey');
+				sync(tunnelAddresses, config.settings, 'address', splitList);
+				const peer = config.settings.peers[0];
+				sync(endpoint, peer, 'endpoint');
+				sync(peerKey, peer, 'publicKey');
+				sync(allowedIPs, peer, 'allowedIPs', splitList);
+				return config;
+			}
 			sync(server, target, 'address');
 			sync(port, target, 'port', Number);
 			if (name === 'vless' || name === 'vmess') {
-				sync(secret, target.users[0], 'id');
-				sync(flow, target.users[0], 'flow');
+				const user = target === config.settings ? target : target.users[0];
+				sync(secret, user, 'id');
+				if (name === 'vmess') sync(cipher, user, 'security');
+				if (name === 'vless') {
+					if (changed.has(encryptionMode) || changed.has(encryption)) user.encryption = vlessEncryption();
+					sync(flow, user, 'flow');
+					if ([transport, security, encryption, encryptionMode].some(input => changed.has(input)) && !canUseFlow())
+						delete user.flow;
+				}
 			} else if (name === 'socks' || name === 'http') {
-				if (changed.has(account) || changed.has(secret)) {
+				if (changed.has(account) && !account.value) {
+					delete target.user;
+					delete target.pass;
+					delete target.users;
+				} else if (target === config.settings) {
+					sync(account, target, 'user');
+					sync(secret, target, 'pass', value => value);
+				} else if (changed.has(account) || changed.has(secret)) {
 					const users = target.users ?? (target.users = []);
 					if (!users.length) users.push({});
 					sync(account, users[0], 'user');
 					sync(secret, users[0], 'pass', value => value);
 				}
-			} else {
+			} else if (name === 'trojan' || name === 'shadowsocks') {
 				sync(secret, target, 'password', value => value);
 				sync(cipher, target, 'method');
 			}
 			const stream = config.streamSettings ?? (config.streamSettings = {});
-			sync(transport, stream, 'network');
-			sync(security, stream, 'security');
 			const network = transport.value;
-			if (changed.has(path) || changed.has(host)) {
-				const opts = stream[network + 'Settings'] ?? (stream[network + 'Settings'] = {});
+			const storedNetwork = normalized(networkOf(stream));
+			if (changed.has(transport) && storedNetwork !== network) {
+				delete stream[transportKey(storedNetwork, stream)];
+				stream[stream.method != null ? 'method' : 'network'] = network;
+			}
+			if (changed.has(security) && stream.security !== security.value) {
+				delete stream[stream.security + 'Settings'];
+				stream.security = security.value;
+			}
+			const key = transportKey(network, stream);
+			const editedTransportField = [path, host, xhttpMode]
+				.some(input => changed.has(input) && input.closest('label').style.display !== 'none');
+			if (editedTransportField ||
+				(changed.has(secret) && network === 'hysteria') ||
+				([account, secret].some(input => changed.has(input)) && network === 'masque')) {
+				const opts = stream[key] ?? (stream[key] = {});
 				sync(path, opts, network === 'grpc' ? 'serviceName' : 'path');
 				if (changed.has(host)) {
-					if (network === 'ws') sync(host, opts.headers ?? (opts.headers = {}), 'Host');
-					else sync(host, opts, 'host');
+					if (network === 'ws' && opts.host == null && opts.headers?.Host != null)
+						sync(host, opts.headers, 'Host');
+					else sync(host, opts, network === 'grpc' ? 'authority' : 'host');
+				}
+				if (network === 'xhttp') sync(xhttpMode, opts, 'mode');
+				if (network === 'hysteria') sync(secret, opts, 'auth', value => value);
+				if (network === 'masque' && !opts.warp) {
+					sync(account, opts, 'user');
+					sync(secret, opts, 'pass', value => value);
 				}
 			}
 			const mode = security.value;
-			if (mode !== 'none' && [serverName, fingerprint, publicKey, shortId].some(input => changed.has(input))) {
+			const extraSecurity = mode === 'tls' ? tlsOptions : realityOptions;
+			if (mode !== 'none' && ([security, serverName, fingerprint, publicKey, shortId, masqueHttp]
+				.some(input => changed.has(input)) || extraSecurity.some(({input}) => changed.has(input)))) {
 				const opts = stream[mode + 'Settings'] ?? (stream[mode + 'Settings'] = {});
 				sync(serverName, opts, 'serverName');
 				sync(fingerprint, opts, 'fingerprint');
+				saveSecurityOptions(opts, extraSecurity, true);
+				if (network === 'masque' && changed.has(masqueHttp)) {
+					opts.alpn = [masqueHttp.value];
+					if (masqueHttp.value === 'h3') delete opts.fingerprint;
+				}
+				if (mode === 'reality' && changed.has(security)) {
+					if (!serverName.value.trim() || !publicKey.value.trim())
+						throw new Error(_('请填写 REALITY SNI 和公钥'));
+					opts.serverName = serverName.value.trim();
+					opts.publicKey = publicKey.value.trim();
+					opts.shortId = shortId.value.trim();
+					opts.fingerprint = fingerprint.value.trim() || 'chrome';
+				}
 				if (mode === 'reality') {
 					sync(publicKey, opts, 'password' in opts ? 'password' : 'publicKey');
 					sync(shortId, opts, 'shortId');
@@ -202,18 +417,30 @@ return view.extend({
 			const address = server.value.trim();
 			const p = Number(port.value);
 			const name = protocol.value;
-			const password = secret.value.trim();
+			const password = secret.value;
+			if (name === 'wireguard') {
+				if (!password.trim() || !endpoint.value.trim() || !peerKey.value.trim())
+					throw new Error(_('请填写 WireGuard 私钥、对端地址和公钥'));
+				const peer = {endpoint:endpoint.value.trim(), publicKey:peerKey.value.trim()};
+				const settings = {secretKey:password.trim(), peers:[peer]};
+				if (tunnelAddresses.value.trim()) settings.address = splitList(tunnelAddresses.value);
+				if (allowedIPs.value.trim()) peer.allowedIPs = splitList(allowedIPs.value);
+				return {protocol:name, settings};
+			}
 			if (!address || !Number.isInteger(p) || p < 1 || p > 65535)
 				throw new Error(_('请输入服务器地址和有效端口'));
 			let settings;
-			if (name === 'vless' || name === 'vmess') {
-				if (!password) throw new Error(_('请输入节点 ID'));
-				const user = {id:password};
+			if (name === 'hysteria' || name === 'masque') {
+				settings = {address, port:p};
+				if (name === 'hysteria') settings.version = 2;
+			} else if (name === 'vless' || name === 'vmess') {
+				if (!password.trim()) throw new Error(_('请输入节点 ID'));
+				const user = {id:password.trim()};
 				if (name === 'vless') {
-					user.encryption = 'none';
-					if (flow.value.trim()) user.flow = flow.value.trim();
+					user.encryption = vlessEncryption();
+					if (canUseFlow() && flow.value) user.flow = flow.value;
 				}
-				else user.security = 'auto';
+				else user.security = cipher.value;
 				settings = {vnext:[{address, port:p, users:[user]}]};
 			} else {
 				const target = {address, port:p};
@@ -222,29 +449,41 @@ return view.extend({
 					target.password = password;
 					if (name === 'shadowsocks') target.method = cipher.value.trim();
 				} else if (account.value) {
-					target.users = [{user:account.value, pass:secret.value}];
+					if (!password) throw new Error(_('请输入节点密码'));
+					target.users = [{user:account.value, pass:password}];
 				}
 				settings = {servers:[target]};
 			}
 			const result = {protocol:name, settings};
 			const network = transport.value;
 			const stream = {network, security:security.value};
-			if (network === 'grpc') stream.grpcSettings = {serviceName:path.value.trim()};
-			else if (network !== 'tcp') {
+			if (network === 'hysteria') {
+				stream.hysteriaSettings = {version:2, auth:password};
+			} else if (network === 'masque') {
+				const opts = stream.masqueSettings = {};
+				if (path.value.trim()) opts.path = path.value.trim();
+				if (host.value.trim()) opts.host = host.value.trim();
+				if (account.value) opts.user = account.value;
+				if (password) opts.pass = password;
+			} else if (network === 'grpc') {
+				stream.grpcSettings = {serviceName:path.value.trim()};
+				if (host.value.trim()) stream.grpcSettings.authority = host.value.trim();
+			} else if (['ws','xhttp','httpupgrade'].includes(network)) {
 				const opts = {path:path.value.trim() || '/'};
-				if (host.value.trim()) {
-					if (network === 'ws') opts.headers = {Host:host.value.trim()};
-					else opts.host = host.value.trim();
-				}
-				stream[network + 'Settings'] = opts;
+				if (host.value.trim()) opts.host = host.value.trim();
+				if (network === 'xhttp') opts.mode = xhttpMode.value;
+				stream[transportKey(network, stream)] = opts;
 			}
 			if (security.value === 'tls') {
 				stream.tlsSettings = {serverName:serverName.value.trim() || address};
-				if (fingerprint.value.trim()) stream.tlsSettings.fingerprint = fingerprint.value.trim();
+				if (network === 'masque') stream.tlsSettings.alpn = [masqueHttp.value];
+				saveSecurityOptions(stream.tlsSettings, tlsOptions);
+				if (fingerprintField.style.display !== 'none' && fingerprint.value.trim()) stream.tlsSettings.fingerprint = fingerprint.value.trim();
 			} else if (security.value === 'reality') {
 				if (!serverName.value.trim() || !publicKey.value.trim()) throw new Error(_('请填写 REALITY SNI 和公钥'));
 				stream.realitySettings = {serverName:serverName.value.trim(), publicKey:publicKey.value.trim(),
 					shortId:shortId.value.trim(), fingerprint:fingerprint.value.trim() || 'chrome'};
+				saveSecurityOptions(stream.realitySettings, realityOptions);
 			}
 			result.streamSettings = stream;
 			return result;
@@ -255,34 +494,90 @@ return view.extend({
 			else element.style.setProperty('display', 'none', 'important');
 		};
 		const updateFields = () => {
+			const isChain = kind.value === 'chain';
+			const names = isChain && currentFront ? protocols.filter(canUseFrontProxy) : protocols;
+			if (names.length !== protocol.options.length || names.some((name, index) => protocol.options[index]?.value !== name))
+				replaceOptions(protocol, names);
 			const name = protocol.value;
 			const isGroup = kind.value === 'group';
-			const target = original?.settings?.vnext?.[0] || original?.settings?.servers?.[0];
-			const showBasic = original === null || (common.includes(name) && !!target);
+			const wireguard = name === 'wireguard';
+			const fixedTransport = ['hysteria','masque'].includes(name);
+			const previousSecurity = security.value;
+			const existingStream = original?.streamSettings || {};
+			const existingWarp = existingStream.masqueSettings?.warp;
+			const networks = wireguard ? [] : fixedTransport ? [name] : ['http','socks'].includes(name)
+				? ['tcp'] : ['tcp','ws','grpc','xhttp','httpupgrade','kcp'];
+			replaceOptions(transport, networks);
+			const network = transport.value;
+			const modes = wireguard ? [] : ['hysteria','masque'].includes(network) ? ['tls']
+				: ['tcp','grpc','xhttp'].includes(network) && !['http','socks'].includes(name)
+					? ['none','tls','reality'] : ['none','tls'];
+			replaceOptions(security, modes, modes.includes('tls') && previousSecurity === 'reality' ? 'tls' : null);
+			if (original && previousSecurity && previousSecurity !== security.value && changed.has(transport))
+				changed.add(security);
+			const ciphers = name === 'vmess' ? ['auto','aes-128-gcm','chacha20-poly1305'] : [
+				'aes-128-gcm','aes-256-gcm','chacha20-ietf-poly1305','xchacha20-ietf-poly1305',
+				'2022-blake3-aes-128-gcm','2022-blake3-aes-256-gcm','2022-blake3-chacha20-poly1305'
+			];
+			if (original && cipher.value && !ciphers.includes(cipher.value)) ciphers.push(cipher.value);
+			replaceOptions(cipher, ciphers);
+			const showBasic = !original || (wireguard ? Array.isArray(original.settings?.peers) && !!original.settings.peers[0] :
+				!!targetOf(original.settings) && networks.includes(normalized(networkOf(existingStream))) &&
+				(changed.has(transport) || changed.has(security) || modes.includes(existingStream.security || 'none')));
 			display(groupFields, isGroup);
-			display(nodeFields, !isGroup);
+			display(nodeFields, !isGroup && (!isChain || !!currentFront));
+			display(frontProxyField, isChain && !!currentFront);
+			display(chainFields, isChain && !currentFront);
 			display(basic, showBasic);
 			if (!showBasic) jsonDetails.open = true;
-			secretTitle.textContent = ['vless','vmess'].includes(name) ? _('节点 ID') : _('密码');
-			display(accountField, ['socks','http'].includes(name));
-			display(cipherField, name === 'shadowsocks');
-			display(flowField, name === 'vless');
-			display(pathField, ['ws','grpc','xhttp','httpupgrade'].includes(transport.value));
-			display(hostField, ['ws','xhttp','httpupgrade'].includes(transport.value));
+			secretTitle.textContent = ['vless','vmess'].includes(name) ? _('节点 ID')
+				: wireguard ? _('私钥') : _('密码');
+			display(wireguardFields, wireguard);
+			display(serverField, !wireguard);
+			display(portField, !wireguard);
+			display(streamFields, !wireguard);
+			display(transportField, !fixedTransport && networks.length > 1);
+			display(securityField, modes.length > 1);
+			display(accountField, hasAccount(name) && !existingWarp);
+			display(secretField, !existingWarp && (!['socks','http'].includes(name) || !!account.value));
+			display(cipherField, ['vmess','shadowsocks'].includes(name));
+			display(encryptionModeField, name === 'vless');
+			display(encryptionField, name === 'vless' && hasEncryption());
+			display(flowField, canUseFlow());
+			pathTitle.textContent = network === 'grpc' ? _('服务名') : _('路径');
+			display(pathField, ['ws','grpc','xhttp','httpupgrade','masque'].includes(network));
+			display(hostField, ['ws','grpc','xhttp','httpupgrade','masque'].includes(network));
+			display(modeField, network === 'xhttp');
 			display(sniField, ['tls','reality'].includes(security.value));
-			display(fingerprintField, ['tls','reality'].includes(security.value));
+			display(masqueHttpField, network === 'masque');
+			display(fingerprintField, ['tls','reality'].includes(security.value) && network !== 'hysteria' &&
+				(network !== 'masque' || masqueHttp.value === 'h2'));
 			display(publicKeyField, security.value === 'reality');
 			display(shortIdField, security.value === 'reality');
+			for (const {row} of realityOptions) display(row, security.value === 'reality');
+			for (const {key, row} of tlsOptions) display(row, security.value === 'tls' &&
+				(key !== 'alpn' || !['hysteria','masque'].includes(network)));
 		};
-		for (const input of [kind, protocol, transport, security])
-			input.addEventListener('change', updateFields);
 		let jsonEdited = false;
 		const preview = event => {
-			if (event.target === protocol && original) {
+			if (event.target === protocol) {
 				original = null;
 				changed.clear();
+				account.value = '';
+				secret.value = '';
+				cipher.value = '';
+				encryptionMode.value = 'none';
+				encryption.value = '';
 			}
 			changed.add(event.target);
+			if (original && event.target === transport) {
+				const stream = original.streamSettings || {};
+				const opts = stream[transportKey(transport.value, stream)] || {};
+				path.value = opts.serviceName ?? opts.path ?? '';
+				host.value = opts.authority ?? opts.host ?? opts.headers?.Host ?? '';
+				optionValue(xhttpMode, opts.mode || 'auto');
+				[path, host, xhttpMode].forEach(input => changed.delete(input));
+			}
 			updateFields();
 			jsonEdited = false;
 			try {
@@ -292,6 +587,11 @@ return view.extend({
 				jsonStatus.textContent = error.message;
 			}
 		};
+		kind.addEventListener('change', () => {
+			const previous = protocol.value;
+			updateFields();
+			if (protocol.value !== previous) preview({target:protocol});
+		});
 		basic.addEventListener('input', preview);
 		json.addEventListener('input', () => { jsonEdited = true; });
 		json.addEventListener('change', () => {
@@ -308,8 +608,8 @@ return view.extend({
 		});
 		updateFields();
 
-		ui.showModal(entry ? _('Edit') : _('添加'), [field(_('类型'), kind), field(_('名称'), label),
-			nodeFields, groupFields, E('div', {class:'right'}, [
+		ui.showModal(entry ? _('Edit') : _('添加'), [field(_('类型'), kind), frontProxyField, field(_('名称'), label),
+			nodeFields, groupFields, chainFields, E('div', {class:'right'}, [
 				this.button(_('Cancel'), () => ui.hideModal()),
 				this.button(_('Save & Apply'), async () => {
 					const name = label.value.trim();
@@ -321,20 +621,38 @@ return view.extend({
 						uci.set('xray-router', id, 'label', name);
 						uci.set('xray-router', id, 'members', selected.join(' '));
 						uci.set('xray-router', id, 'strategy', strategy.value);
+					} else if (kind.value === 'chain' && !currentFront) {
+						if (orderedMembers.length < 2 || orderedMembers.length > 8)
+							throw new Error(_('请选择 2 到 8 个链路节点'));
+						const nodes = orderedMembers.map(id => availableMembers.find(node => node.id === id));
+						if (nodes.some(node => !node) || nodes.slice(1).some(node => !canUseFrontProxy(node.protocol)))
+							throw new Error(_('请检查链路节点。WireGuard、Hysteria 和 MASQUE 仅可作为首跳'));
+						const id = entry?.id || uci.add('xray-router', 'node');
+						uci.set('xray-router', id, 'label', name);
+						uci.set('xray-router', id, 'chain_members', orderedMembers.join(' '));
 					} else {
 						const config = jsonEdited ? JSON.parse(json.value) : original ? editOutbound() : outbound();
 						if (!config || !protocols.includes(config.protocol) || !config.settings
 							|| typeof config.settings !== 'object' || Array.isArray(config.settings) || config.proxySettings)
 							throw new Error(_('请输入有效的 Xray 出站配置'));
+						const upstream = kind.value === 'chain' ? frontProxy.value : '';
+						if (kind.value === 'chain' && (!upstream || !canUseFrontProxy(config.protocol)))
+							throw new Error(_('请选择前置代理和支持链式代理的协议'));
+						if (upstream && config.streamSettings?.sockopt?.dialerProxy)
+							throw new Error(_('前置代理与 JSON 中的 dialerProxy 冲突'));
+						if (upstream && !validFront(upstream))
+							throw new Error(_('前置代理不存在，或代理链包含循环或超过八个节点'));
 						let id = entry?.id;
 						if (id?.startsWith('@')) {
-							id = id.slice(1).replace(':', '_');
+							id = nodeSection(id);
 							if (!uci.get('xray-router', id)) uci.add('xray-router', 'node_override', id);
 						} else if (!id) {
 							id = uci.add('xray-router', 'node');
 						}
 						uci.set('xray-router', id, 'label', name);
 						uci.set('xray-router', id, 'outbound', JSON.stringify(config));
+						if (upstream) uci.set('xray-router', id, 'front_proxy', upstream);
+						else uci.unset('xray-router', id, 'front_proxy');
 					}
 					await this.save();
 				})
@@ -350,10 +668,17 @@ return view.extend({
 			entries.push({...node, type:'node', label:displayName || node.server || node.id});
 		}
 		for (const section of uci.sections('xray-router', 'node')) {
+			const chainMembers = chainOf(section.chain_members);
+			if (chainMembers.length) {
+				entries.push({id:section['.name'], type:'node', label:section.label || section['.name'],
+					protocol:_('链式代理'), chainMembers});
+				continue;
+			}
 			let config;
 			try { config = JSON.parse(section.outbound); } catch (_) {}
 			entries.push({id:section['.name'], type:'node', label:section.label || section['.name'],
-				server:config?.settings?.vnext?.[0]?.address || config?.settings?.servers?.[0]?.address,
+				server:config?.settings?.vnext?.[0]?.address || config?.settings?.servers?.[0]?.address ||
+					(typeof config?.settings?.address === 'string' ? config.settings.address : config?.settings?.peers?.[0]?.endpoint),
 				protocol:config?.protocol, outbound:config});
 		}
 		for (const group of uci.sections('xray-router', 'group')) {
@@ -369,6 +694,8 @@ return view.extend({
 		}
 		const activeGroup = uci.get('xray-router','main','group');
 		const activeNode = uci.get('xray-router','main','node');
+		const frontReferences = new Set(['node','node_override'].flatMap(type =>
+			uci.sections('xray-router', type).map(section => section.front_proxy)));
 		const selection = new Map();
 		const runs = new Map();
 		const selected = () => Array.from(selection).filter(([, input]) => input.checked).map(([node]) => node);
@@ -403,7 +730,7 @@ return view.extend({
 				const active = isGroup ? node.id === data[2].active_group : node.id === data[2].active_node;
 				const actions = [];
 				const edit = this.button(_('Edit'), async () => {
-					if (!isGroup && !node.outbound) {
+					if (!isGroup && !node.chainMembers?.length && !node.outbound) {
 						node.outbound = await getNode(node.id);
 						if (!node.outbound.protocol) throw new Error(_('无法读取节点'));
 					}
@@ -432,7 +759,7 @@ return view.extend({
 				}
 				if (!active || data[2].scheduled)
 					actions.push(this.button(_('设为默认'), () => this.selectDefault(node)));
-				if (active) actions.push(this.button(_('取消默认'), () => {
+				else actions.push(this.button(_('取消默认'), () => {
 					ui.showModal(_('取消默认'), [
 						E('p', {}, _('取消后，跟随默认节点的分流和 DNS 规则会直接连接。')),
 						this.button(_('Cancel'), () => ui.hideModal()),
@@ -443,12 +770,13 @@ return view.extend({
 					]);
 				}));
 				const scheduled = uci.sections('xray-router', 'node_schedule').some(rule => rule.node === node.id);
+				const usedAsFront = frontReferences.has(node.id) || entries.some(item => item.chainMembers?.includes(node.id));
 				const referenced = entries.some(item => item.members?.includes(node.id)) ||
 					uci.sections('xray-router', 'rule').some(rule => rule.action === 'node:' + node.id) ||
 					uci.sections('xray-router', 'dns_rule').some(rule => rule.path === 'node:' + node.id);
 				actions.push(edit);
 				const savedDefault = isGroup ? node.id === activeGroup : !activeGroup && node.id === activeNode;
-				node.removable = !active && !savedDefault && !scheduled && !referenced;
+				node.removable = !active && !savedDefault && !scheduled && !referenced && !usedAsFront;
 				if (!isGroup || node.removable) {
 					const checkbox = E('input', {type:'checkbox', 'aria-label':node.label});
 					selection.set(node, checkbox);
@@ -460,6 +788,7 @@ return view.extend({
 					if (active) reasons.push(_('当前生效'));
 					if (savedDefault) reasons.push(_('已保存为默认'));
 					if (scheduled) reasons.push(_('被定时任务引用'));
+					if (usedAsFront) reasons.push(_('被用作前置代理'));
 					if (referenced) reasons.push(_('被规则或分组引用'));
 					actions.push(E('button', {type:'button', class:'cbi-button', disabled:true, title:reasons.join(' · ')}, _('Delete')));
 				}
@@ -467,7 +796,9 @@ return view.extend({
 					actions.push(E('span', {class:'cbi-value-description'}, ' · ' + _('使用中')));
 				const checkbox = selection.get(node);
 
-				const address = isGroup ? node.members.map(id => entries.find(item => item.id === id)?.label || id).join('、') : node.server;
+				const members = isGroup ? node.members : node.chainMembers;
+				const address = members ? members.map(id => entries.find(item => item.id === id)?.label || id)
+					.join(isGroup ? '、' : ' → ') : node.server;
 				body.push(E('tr', {class:'tr'}, [E('td',{class:'td'},checkbox), E('td',{class:'td'},[
 					E('span', {title:node.label, style:'display:inline-block;max-width:min(24ch,35vw);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle'}, node.label),
 					active ? ' · ' + _('Default') : ''

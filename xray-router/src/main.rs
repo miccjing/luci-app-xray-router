@@ -186,7 +186,103 @@ fn node_outbound(node: &str) -> Result<Value> {
     if node.is_empty() || !node.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_') {
         return Err("invalid proxy node name".into());
     }
+    let members = get(&format!("{node}.chain_members"));
+    if let Some(first) = members.split_whitespace().next() {
+        if first == node || !get(&format!("{}.chain_members", node_section(first))).is_empty() {
+            return Err("nested proxy chains are unsupported".into());
+        }
+        return node_outbound(first);
+    }
     Ok(serde_json::from_str(&get(&format!("{node}.outbound")))?)
+}
+
+fn node_section(id: &str) -> String {
+    id.strip_prefix('@').map_or_else(|| id.to_owned(), |id| id.replace(':', "_"))
+}
+
+fn validate_node(id: &str, outbound: &Value) -> Result<()> {
+    if !node::supported(outbound["protocol"].as_str().unwrap_or("")) || !outbound["settings"].is_object()
+        || outbound.get("proxySettings").is_some()
+    {
+        return Err(format!("invalid outbound for node {id}").into());
+    }
+    Ok(())
+}
+
+fn validate_front_proxy(id: &str, outbound: &Value) -> Result<()> {
+    let stream = &outbound["streamSettings"];
+    let sockopt = &stream["sockopt"];
+    if (!stream.is_null() && !stream.is_object()) || (!sockopt.is_null() && !sockopt.is_object())
+        || sockopt["dialerProxy"].as_str().is_some_and(|tag| !tag.is_empty())
+    {
+        return Err(format!("incompatible stream settings for front proxy on {id}").into());
+    }
+    if matches!(outbound["protocol"].as_str(), Some("wireguard" | "hysteria" | "masque")) {
+        return Err(format!("node {id} does not support a front proxy").into());
+    }
+    Ok(())
+}
+
+fn prepared_node(id: &str, tag: &str, upstreams: &mut Vec<Value>) -> Result<Value> {
+    let members = get(&format!("{}.chain_members", node_section(id)));
+    let explicit = !members.is_empty();
+    let mut chain = if explicit {
+        let ids: Vec<_> = members.split_whitespace().collect();
+        let unique: std::collections::HashSet<_> = ids.iter().copied().collect();
+        if !(2..=8).contains(&ids.len()) || unique.len() != ids.len() || unique.contains(id) {
+            return Err(format!("chain {id} requires two to eight distinct nodes").into());
+        }
+        ids.into_iter().rev().map(|member| {
+            if !get(&format!("{}.chain_members", node_section(member))).is_empty()
+                || !get(&format!("{}.front_proxy", node_section(member))).is_empty()
+            {
+                return Err(format!("chain {id} cannot contain another chain").into());
+            }
+            Ok((member.to_owned(), node_outbound(member)?))
+        }).collect::<Result<Vec<_>>>()?
+    } else {
+        vec![(id.to_owned(), node_outbound(id)?)]
+    };
+    for (index, (member, outbound)) in chain.iter().enumerate() {
+        validate_node(member, outbound)?;
+        if explicit && index + 1 < chain.len() {
+            validate_front_proxy(member, outbound)?;
+        }
+    }
+    loop {
+        let (current, outbound) = chain.last().unwrap();
+        validate_node(current, outbound)?;
+        let next = get(&format!("{}.front_proxy", node_section(current)));
+        if next.is_empty() {
+            break;
+        }
+        validate_front_proxy(current, outbound)?;
+        if chain.len() == 8 || chain.iter().any(|(id, _)| id == &next) {
+            return Err(format!("front proxy chain for {id} contains a cycle or exceeds eight nodes").into());
+        }
+        if !get(&format!("{}.chain_members", node_section(&next))).is_empty() {
+            return Err(format!("front proxy {next} cannot be a chain").into());
+        }
+        let outbound = node_outbound(&next)
+            .map_err(|error| format!("front proxy {next} for {current}: {error}"))?;
+        chain.push((next, outbound));
+    }
+    let mut next_tag = None;
+    for (index, (_, mut outbound)) in chain.into_iter().enumerate().rev() {
+        let outbound_tag = if index == 0 { tag.to_owned() } else { format!("front_{tag}_{index}") };
+        outbound["tag"] = json!(outbound_tag);
+        if let Some(next_tag) = next_tag {
+            outbound["streamSettings"]["sockopt"]["dialerProxy"] = json!(next_tag);
+        } else {
+            bootstrap::outbound(&mut outbound)?;
+        }
+        if index == 0 {
+            return Ok(outbound);
+        }
+        upstreams.push(outbound);
+        next_tag = Some(outbound_tag);
+    }
+    unreachable!("a front proxy chain always includes the requested node")
 }
 
 fn dns_active() -> bool {
@@ -208,18 +304,16 @@ fn dns_node_ports() -> Result<std::collections::BTreeMap<String,u16>> {
     }
     Ok(nodes)
 }
-fn route_node(routes: &mut std::collections::BTreeMap<String,Value>, id: &str) -> Result<Value> {
-            if !routes.contains_key(id) {
-                let mut target = node_outbound(id)?;
-                if !target["settings"].is_object() || !node::supported(target["protocol"].as_str().unwrap_or(""))
-                    || target.get("proxySettings").is_some() {
-                    return Err("invalid route node".into());
-                }
-                bootstrap::outbound(&mut target)?;
-                target["tag"] = json!(format!("route_node_{}", routes.len()));
-                routes.insert(id.to_owned(), target);
-            }
-            Ok(routes[id]["tag"].clone())
+fn route_node(
+    routes: &mut std::collections::BTreeMap<String, Value>,
+    upstreams: &mut Vec<Value>,
+    id: &str,
+) -> Result<Value> {
+    if !routes.contains_key(id) {
+        let tag = format!("route_node_{}", routes.len());
+        routes.insert(id.to_owned(), prepared_node(id, &tag, upstreams)?);
+    }
+    Ok(routes[id]["tag"].clone())
 }
 // Convert the router's local YYYYDDDHHMM clock to a continuous minute count.
 fn local_minute(value: &str) -> Option<u64> {
@@ -301,25 +395,12 @@ fn config(scheduled: Option<&str>) -> Result<Value> {
         }
     }
     let has_default = !node.is_empty();
-    let mut outbound = if !has_default {
-        json!({"protocol":"freedom","settings":{}})
+    let mut upstreams = Vec::new();
+    let outbound = if has_default {
+        prepared_node(&node, "proxy", &mut upstreams)?
     } else {
-        node_outbound(&node)?
+        json!({"tag":"proxy","protocol":"freedom","settings":{}})
     };
-    let proto = outbound["protocol"]
-        .as_str()
-        .ok_or("node protocol is missing")?;
-    if !node.is_empty() && !node::supported(proto) {
-        return Err("unsupported node protocol".into());
-    }
-    if !outbound.is_object() || !outbound["settings"].is_object() {
-        return Err("node settings must be an object".into());
-    }
-    if outbound.get("proxySettings").is_some() {
-        return Err("chained proxy settings are not supported".into());
-    }
-    outbound["tag"] = json!("proxy");
-    bootstrap::outbound(&mut outbound)?;
     let mut inbounds = Vec::new();
     if get("main.socks_enabled") == "1" {
         inbounds.push(json!({"tag":"socks","listen":"127.0.0.1",
@@ -337,7 +418,7 @@ fn config(scheduled: Option<&str>) -> Result<Value> {
     for section in sections("rule") {
         let action = get(&format!("{section}.action"));
         let tag = if let Some(id) = action.strip_prefix("node:") {
-            route_node(&mut routes, id)?
+            route_node(&mut routes, &mut upstreams, id)?
         } else if ["proxy", "direct", "block"].contains(&action.as_str()) {
             json!(if action == "proxy" && !has_default { "direct" } else { &action })
         } else {
@@ -381,7 +462,7 @@ fn config(scheduled: Option<&str>) -> Result<Value> {
     }
     for (id, port) in dns_node_ports()? {
         let inbound = format!("dns-node-{port}");
-        let tag = route_node(&mut routes, &id)?;
+        let tag = route_node(&mut routes, &mut upstreams, &id)?;
         inbounds.push(json!({"tag":inbound,"listen":"127.0.0.1","port":port,"protocol":"socks","settings":{"auth":"noauth","udp":true}}));
         rules.insert(0,json!({"type":"field","inboundTag":[inbound],"outboundTag":tag}));
     }
@@ -397,17 +478,6 @@ fn config(scheduled: Option<&str>) -> Result<Value> {
         }
         generated["log"]["loglevel"] = json!(level);
     }
-    let mark = get("main.socket_mark").parse::<u32>().unwrap_or(0);
-    if mark != 0 {
-        for node in generated["outbounds"]
-            .as_array_mut()
-            .ok_or("invalid outbounds")?
-        {
-            if node["protocol"] != "blackhole" {
-                node["streamSettings"]["sockopt"]["mark"] = json!(mark);
-            }
-        }
-    }
     if !group.is_empty() {
         if !group
             .bytes()
@@ -421,10 +491,8 @@ fn config(scheduled: Option<&str>) -> Result<Value> {
             if index >= 64 {
                 return Err("node group exceeds 64 members".into());
             }
-            let mut node = node_outbound(member)?;
-            bootstrap::outbound(&mut node)?;
             let tag = format!("group_node_{index}");
-            node["tag"] = json!(tag);
+            let node = prepared_node(member, &tag, &mut upstreams)?;
             selectors.push(tag);
             generated["outbounds"]
                 .as_array_mut()
@@ -461,6 +529,18 @@ fn config(scheduled: Option<&str>) -> Result<Value> {
             json!({"type":"field","inboundTag":["dns-proxy"],"balancerTag":"selected_group"})
         };
         generated["routing"]["rules"].as_array_mut().unwrap().insert(0, forced);
+    }
+    generated["outbounds"].as_array_mut().unwrap().extend(upstreams);
+    let mark = get("main.socket_mark").parse::<u32>().unwrap_or(0);
+    if mark != 0 {
+        for node in generated["outbounds"]
+            .as_array_mut()
+            .ok_or("invalid outbounds")?
+        {
+            if node["protocol"] != "blackhole" {
+                node["streamSettings"]["sockopt"]["mark"] = json!(mark);
+            }
+        }
     }
     Ok(generated)
 }

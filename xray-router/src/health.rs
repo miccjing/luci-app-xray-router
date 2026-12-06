@@ -65,9 +65,9 @@ pub fn test() -> Result<()> {
     }
     let request = request()?;
     let node = request["node"].as_str().ok_or("node name missing")?;
-    let mut outbound = crate::node_outbound(node)?;
-    outbound["tag"] = json!("test");
-    crate::bootstrap::outbound(&mut outbound)?;
+    let mut outbounds = Vec::new();
+    let outbound = crate::prepared_node(node, "test", &mut outbounds)?;
+    outbounds.insert(0, outbound);
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
     let temporary = Temporary(format!("/var/run/xray-router/test-{}.json", std::process::id()));
@@ -75,7 +75,7 @@ pub fn test() -> Result<()> {
         &temporary.0,
         &serde_json::to_vec(&json!({"log":{"loglevel":"none"},
         "inbounds":[{"listen":"127.0.0.1","port":port,"protocol":"socks","settings":{"auth":"noauth","udp":true}}],
-        "outbounds":[outbound]}))?,
+        "outbounds":outbounds}))?,
     )?;
     let status = crate::xray_command()
         .args(["config", "check", "--config", &temporary.0])
