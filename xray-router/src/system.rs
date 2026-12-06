@@ -4,7 +4,7 @@ use std::{
     fs,
     io::{BufRead, BufReader, Read, Write},
     os::{fd::OwnedFd, unix::{fs::OpenOptionsExt, net::UnixStream}},
-    process::Stdio,
+    process::{Command, ExitStatus, Stdio},
     time::{SystemTime, UNIX_EPOCH},
 };
 pub struct Ready(u32);
@@ -58,21 +58,44 @@ const CORE_LOG_LIMIT: u64 = 64 * 1024;
 pub fn capture_core_logs() -> Result<(Stdio, Stdio, std::thread::JoinHandle<()>)> {
     let (reader, writer) = UnixStream::pair()?;
     let stderr = writer.try_clone()?;
-    let log = open_core_log()?;
+    open_core_log()?;
     let worker = std::thread::Builder::new().name("xray-router-core-log".into()).spawn(move || {
-        if let Err(error) = write_core_log(reader, log) {
+        if let Err(error) = write_core_log(reader) {
             eprintln!("xray-router: core log capture failed: {error}");
         }
     })?;
     Ok((Stdio::from(OwnedFd::from(writer)), Stdio::from(OwnedFd::from(stderr)), worker))
 }
 
+pub fn check_core_config(mut command: Command, path: &str) -> std::io::Result<ExitStatus> {
+    let result = command.args(["config", "check", "--config", path]).output()?;
+    if !result.status.success() {
+        if let Err(error) = record_core_check_failure(&result) {
+            eprintln!("xray-router: could not save core diagnostics: {error}");
+        }
+    }
+    Ok(result.status)
+}
+
+fn record_core_check_failure(result: &std::process::Output) -> Result<()> {
+    let mut buffer = format!("xray-rust config check failed ({})\n", result.status).into_bytes();
+    for output in [&result.stdout, &result.stderr] {
+        if !output.is_empty() {
+            buffer.extend_from_slice(&output[..output.len().min(4096)]);
+            buffer.push(b'\n');
+        }
+    }
+    write_core_log(buffer.as_slice())?;
+    Ok(())
+}
+
 fn open_core_log() -> std::io::Result<fs::File> {
     fs::OpenOptions::new().create(true).append(true).mode(0o600).open(CORE_LOG_PATH)
 }
 
-fn write_core_log(reader: UnixStream, mut log: fs::File) -> std::io::Result<()> {
-    let mut size = log.metadata()?.len();
+fn write_core_log(reader: impl Read) -> std::io::Result<()> {
+    let lock = fs::OpenOptions::new().create(true).append(true).mode(0o600)
+        .open("/var/run/xray-router/core.log.lock")?;
     let mut reader = BufReader::new(reader);
     let mut line = Vec::new();
     loop {
@@ -83,13 +106,14 @@ fn write_core_log(reader: UnixStream, mut log: fs::File) -> std::io::Result<()> 
         if !line.ends_with(b"\n") {
             line.push(b'\n');
         }
-        if size + line.len() as u64 > CORE_LOG_LIMIT {
+        lock.lock()?;
+        let mut log = open_core_log()?;
+        if log.metadata()?.len() + line.len() as u64 > CORE_LOG_LIMIT {
             fs::rename(CORE_LOG_PATH, CORE_LOG_PREVIOUS)?;
             log = open_core_log()?;
-            size = 0;
         }
         log.write_all(&line)?;
-        size += line.len() as u64;
+        lock.unlock()?;
     }
 }
 

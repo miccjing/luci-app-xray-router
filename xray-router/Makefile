@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=xray-router
 PKG_VERSION:=2026.12.1
-PKG_RELEASE:=14
+PKG_RELEASE:=16
 PKG_LICENSE:=Apache-2.0
 PKG_BUILD_DEPENDS:=rust/host
 ifneq ($(XRAY_ROUTER_PREBUILT),)

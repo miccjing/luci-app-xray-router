@@ -580,3 +580,18 @@ msgstr "核心日志"
 
 msgid "Refresh"
 msgstr "刷新"
+
+msgid "Filter by address, port or protocol"
+msgstr "按地址、端口或协议筛选"
+
+msgid "%d of %d connections"
+msgstr "显示 %d 条，共 %d 条连接"
+
+msgid "No matching connections"
+msgstr "没有匹配的连接"
+
+msgid "No matching core logs"
+msgstr "没有匹配的核心日志"
+
+msgid "The core has not emitted any logs yet."
+msgstr "核心尚未输出日志。"

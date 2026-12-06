@@ -27,7 +27,7 @@ return view.extend({
     render() {
         const events = E('tbody');
         const core = E('pre', {
-            style: 'white-space:pre-wrap;overflow-wrap:anywhere;max-height:48vh;overflow:auto'
+            style: 'white-space:pre-wrap;overflow-wrap:anywhere;max-height:48vh;overflow:auto;margin-top:0.75rem'
         }, _('Loading...'));
         const filter = E('input', {
             class: 'cbi-input-text', type: 'search', placeholder: _('Filter core logs'),
@@ -37,7 +37,8 @@ return view.extend({
         function renderCore() {
             const query = filter.value.trim().toLowerCase();
             const matches = lines.filter(line => line.toLowerCase().includes(query));
-            core.textContent = matches.join('\n') || _('No core log entries');
+            core.textContent = matches.join('\n') || (query && lines.length
+                ? _('No matching core logs') : _('The core has not emitted any logs yet.'));
         }
         filter.addEventListener('input', renderCore);
 

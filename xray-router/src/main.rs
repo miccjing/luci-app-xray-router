@@ -589,8 +589,7 @@ fn validated_candidate(scheduled: Option<&str>) -> Result<String> {
     fs::set_permissions(RUN, fs::Permissions::from_mode(0o700))?;
     let candidate = format!("{RUN}/candidate-{}.json", std::process::id());
     atomic(&candidate, &serde_json::to_vec_pretty(&config(scheduled)?)?)?;
-    let status = xray_command().args(["config", "check", "--config", &candidate])
-        .stdout(Stdio::null()).status();
+    let status = system::check_core_config(xray_command(), &candidate);
     match status {
         Ok(status) if status.success() => Ok(candidate),
         failure => {

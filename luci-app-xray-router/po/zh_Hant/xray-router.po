@@ -334,3 +334,18 @@ msgstr "核心日誌"
 
 msgid "Refresh"
 msgstr "重新整理"
+
+msgid "Filter by address, port or protocol"
+msgstr "依位址、連接埠或通訊協定篩選"
+
+msgid "%d of %d connections"
+msgstr "顯示 %d 條，共 %d 條連線"
+
+msgid "No matching connections"
+msgstr "沒有符合的連線"
+
+msgid "No matching core logs"
+msgstr "沒有符合的核心日誌"
+
+msgid "The core has not emitted any logs yet."
+msgstr "核心尚未輸出日誌。"
