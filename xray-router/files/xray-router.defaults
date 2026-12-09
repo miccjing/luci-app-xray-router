@@ -7,6 +7,9 @@ default_option() {
 	fi
 }
 uci -q get xray-router.main >/dev/null || exit 0
+if [ -z "$IPKG_INSTROOT" ]; then
+    /usr/bin/xray-router subscription-migrate || exit 1
+fi
 [ -z "$(uci changes xray-router)" ] || exit 1
 default_option socks_enabled 0
 default_option socks_port 10808

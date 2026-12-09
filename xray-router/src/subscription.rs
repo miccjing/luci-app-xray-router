@@ -3,6 +3,15 @@ use serde_json::{json, Value};
 use std::{collections::HashSet, fs::{self, File, OpenOptions}, os::unix::fs::OpenOptionsExt, time::Duration};
 
 const LIMIT: usize = 2 * 1024 * 1024;
+const CONFIG_DIR: &str = "/etc/xray-router";
+const SNAPSHOT_DIR: &str = "/etc/xray-router/subscriptions";
+
+fn save_snapshot(directory: &str, source: &str, bytes: &[u8]) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    fs::create_dir_all(directory)?;
+    fs::set_permissions(directory, fs::Permissions::from_mode(0o700))?;
+    crate::atomic(&format!("{directory}/{source}.json"), bytes)
+}
 pub fn parse(bytes: &[u8]) -> Result<Vec<Value>> {
     if bytes.len() > LIMIT {
         return Err("subscription exceeds 2 MiB".into());
@@ -132,13 +141,10 @@ async fn update_source(source: &str, url: &str) -> Result<()> {
     let nodes = parse(&bytes)?;
     validate(&nodes)?;
     // The previous snapshot survives any download or validation error.
-    let directory = format!("{}/subscriptions", crate::RUN);
-    fs::create_dir_all(&directory)?;
-    fs::set_permissions(&directory, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
-    crate::atomic(
-        &format!("{directory}/{source}.json"),
-        &serde_json::to_vec(&json!({"nodes":nodes}))?,
-    )?;
+    let bytes = serde_json::to_vec(&json!({"nodes":nodes}))?;
+    if fs::read(format!("{SNAPSHOT_DIR}/{source}.json")).as_deref().ok() != Some(bytes.as_slice()) {
+        save_snapshot(SNAPSHOT_DIR, source, &bytes)?;
+    }
     println!("Subscription updated: {} nodes", nodes.len());
     Ok(())
 }
@@ -189,42 +195,37 @@ pub fn import() -> Result<()> {
             .as_bytes(),
     )?;
     validate(&nodes)?;
-    std::fs::create_dir_all("/etc/xray-router")?;
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions("/etc/xray-router", std::fs::Permissions::from_mode(0o700))?;
-    crate::atomic(
-        "/etc/xray-router/imported.json",
-        &serde_json::to_vec(&json!({"nodes":nodes}))?,
-    )?;
+    save_snapshot(CONFIG_DIR, "imported", &serde_json::to_vec(&json!({"nodes":nodes}))?)?;
     println!("{{\"success\":true,\"count\":{}}}", nodes.len());
     Ok(())
 }
-#[derive(Debug)]
-pub struct MissingSnapshot(pub String);
-
-impl std::fmt::Display for MissingSnapshot {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str("selected subscription node is missing from the local snapshot")
+pub fn migrate_snapshots() -> Result<()> {
+    let _lock = update_lock()?;
+    for id in subscriptions() {
+        let source = format!("subscription_{id}");
+        if std::path::Path::new(&format!("{SNAPSHOT_DIR}/{source}.json")).try_exists()? {
+            continue;
+        }
+        match read_snapshot(&source) {
+            Ok(bytes) => save_snapshot(SNAPSHOT_DIR, &source, &bytes)?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
     }
-}
-
-impl std::error::Error for MissingSnapshot {}
-
-pub fn has_runtime_snapshot(source: &str) -> bool {
-    std::path::Path::new(&format!("{}/subscriptions/{source}.json", crate::RUN)).is_file()
+    Ok(())
 }
 
 pub fn read_snapshot(source: &str) -> std::io::Result<Vec<u8>> {
     if source != "imported" {
-        match fs::read(format!("{}/subscriptions/{source}.json", crate::RUN)) {
-            Ok(bytes) => return Ok(bytes),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error),
+        for directory in [SNAPSHOT_DIR.to_owned(), format!("{}/subscriptions", crate::RUN)] {
+            match fs::read(format!("{directory}/{source}.json")) {
+                Ok(bytes) => return Ok(bytes),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
         }
     }
-    // Imported nodes are user configuration. Older subscription snapshots
-    // remain readable for offline startup after an upgrade.
-    fs::read(format!("/etc/xray-router/{source}.json"))
+    fs::read(format!("{CONFIG_DIR}/{source}.json"))
 }
 pub fn list() -> Result<Value> {
     let mut entries=vec![];

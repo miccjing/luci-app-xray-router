@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=xray-router
 PKG_VERSION:=2026.12.1
-PKG_RELEASE:=16
+PKG_RELEASE:=17
 PKG_LICENSE:=Apache-2.0
 PKG_BUILD_DEPENDS:=rust/host
 ifneq ($(XRAY_ROUTER_PREBUILT),)
@@ -19,7 +19,7 @@ define Package/xray-router
   SECTION:=net
   CATEGORY:=Network
   TITLE:=Xray Router transparent proxy manager
-  DEPENDS:=+xray-rust +kmod-tun +kmod-sched-core +kmod-sched-bpf +uci +firewall4 +xray-router-geodata
+  DEPENDS:=+xray-rust +uci +firewall4 +xray-router-geodata $(if $(filter 1,$(XRAY_ROUTER_E5_BUILTIN_KERNEL)),,+kmod-tun +kmod-sched-core +kmod-sched-bpf)
 endef
 
 define Package/xray-router/conffiles

@@ -170,10 +170,10 @@ fn node_outbound(node: &str) -> Result<Value> {
             return Ok(serde_json::from_str(&custom)?);
         }
         let bytes = subscription::read_snapshot(source).map_err(|error| {
-            if source != "imported" && error.kind() == io::ErrorKind::NotFound {
-                return Box::new(subscription::MissingSnapshot(source.to_owned())) as Box<dyn std::error::Error>;
+            if error.kind() == io::ErrorKind::NotFound {
+                return format!("no local node snapshot for {source}").into();
             }
-            Box::new(error)
+            Box::new(error) as Box<dyn std::error::Error>
         })?;
         let snapshot: Value = serde_json::from_slice(&bytes)?;
         let nodes = snapshot["nodes"].as_array().ok_or("invalid node snapshot")?;
@@ -185,9 +185,6 @@ fn node_outbound(node: &str) -> Result<Value> {
         let mut matching = nodes.iter().filter(|node| node::previous_share_ids(node).is_ok_and(|ids| ids.iter().any(|id| id == hash)));
         if let Some(node) = matching.next().filter(|_| matching.next().is_none()) {
             return Ok(node.clone());
-        }
-        if source != "imported" && !subscription::has_runtime_snapshot(source) {
-            return Err(subscription::MissingSnapshot(source.to_owned()).into());
         }
         return Err("selected subscription node is no longer present".into());
     }
@@ -610,26 +607,6 @@ fn prepare(activate: bool, scheduled: Option<&str>) -> Result<String> {
     fs::rename(candidate, &active)?;
     Ok(active)
 }
-fn check_config() -> Result<String> {
-    let node = scheduled_node()?;
-    let refresh = env::args().nth(2).as_deref() == Some("--refresh-missing");
-    let mut refreshed = std::collections::HashSet::new();
-    loop {
-        let error = match prepare(false, node.as_deref()) {
-            Err(error) if refresh => error,
-            result => return result,
-        };
-        let Some(missing) = error.downcast_ref::<subscription::MissingSnapshot>() else {
-            return Err(error);
-        };
-        if !refreshed.insert(missing.0.clone()) {
-            return Err(error);
-        }
-        let section = missing.0.strip_prefix("subscription_").ok_or("invalid subscription snapshot source")?;
-        tokio::runtime::Runtime::new()?.block_on(subscription::update_selected(section))?;
-    }
-}
-
 fn wait_for_core(child: &mut ManagedChild, listener: std::net::SocketAddr) -> Result<()> {
     for _ in 0..20 {
         if child.try_wait()?.is_some() {
@@ -1020,7 +997,8 @@ fn main() {
                 io::stdout().write_all(&bytes)?;
                 Ok(())
             }),
-        "check" => check_config()
+        "subscription-migrate" => subscription::migrate_snapshots(),
+        "check" => scheduled_node().and_then(|node| prepare(false, node.as_deref()))
             .map(|_| println!("Configuration valid"))
             .inspect_err(|error| system::event_detail("configuration_check_failed", &error.to_string())),
         "generate" => scheduled_node().and_then(|node| config(node.as_deref())).and_then(|v| {
