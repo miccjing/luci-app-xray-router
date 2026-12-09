@@ -29,8 +29,7 @@ return view.extend({
 
 	async save() {
 		await uci.save();
-		await uci.apply();
-		window.location.reload();
+		ui.changes.apply(true);
 	},
 
 	async selectDefault(node) {
@@ -45,7 +44,8 @@ return view.extend({
 			else uci.unset('xray-router', 'main', 'node');
 			uci.unset('xray-router', 'main', 'group');
 		}
-		await this.save();
+		await uci.save();
+		await ui.changes.init();
 	},
 
 	editor(entries, entry) {
