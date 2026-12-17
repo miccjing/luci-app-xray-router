@@ -12,48 +12,6 @@ pub fn fingerprint(value:&Value) -> Result<String> {
     let digest=Sha256::digest(serde_json::to_vec(&canonical)?);
     Ok(digest[..16].iter().map(|b|format!("{b:02x}")).collect())
 }
-pub fn previous_share_ids(node: &Value) -> Result<Vec<String>> {
-    let mut previous = node.clone();
-    let mut ids = Vec::new();
-    let mut changed = false;
-    for (path, fields) in [
-        ("/streamSettings", &["finalmask"][..]),
-        ("/streamSettings/tlsSettings", &["alpn", "pinnedPeerCertSha256", "verifyPeerCertByName", "echConfigList"]),
-        ("/streamSettings/grpcSettings", &["authority", "multiMode"]),
-        ("/streamSettings/xhttpSettings", &["extra"]),
-    ] {
-        if let Some(object) = previous.pointer_mut(path).and_then(Value::as_object_mut) {
-            for field in fields {
-                changed |= object.remove(*field).is_some();
-            }
-        }
-    }
-    // The legacy Base64 VMess importer always used auto and omitted the fingerprint.
-    if let Some(user) = previous.pointer_mut("/settings/vnext/0/users/0").and_then(Value::as_object_mut) {
-        if previous_is_legacy_vmess(node) && user.get("security").is_some_and(|value| value != "auto") {
-            user.insert("security".to_owned(), json!("auto"));
-            changed = true;
-        }
-    }
-    if previous_is_legacy_vmess(node) {
-        changed |= previous.pointer_mut("/streamSettings/tlsSettings").and_then(Value::as_object_mut)
-            .is_some_and(|tls| tls.remove("fingerprint").is_some());
-    }
-    if changed {
-        ids.push(fingerprint(&previous)?);
-    }
-    if previous.pointer_mut("/streamSettings/realitySettings").and_then(Value::as_object_mut)
-        .is_some_and(|settings| settings.remove("mldsa65Verify").is_some())
-    {
-        ids.push(fingerprint(&previous)?);
-    }
-    Ok(ids)
-}
-
-fn previous_is_legacy_vmess(node: &Value) -> bool {
-    node["protocol"] == "vmess" && node["settings"]["vnext"][0]["users"][0].get("alterId").is_some()
-}
-
 pub fn supported(protocol: &str) -> bool {
     [
         "vless",
@@ -298,7 +256,7 @@ mod tests {
             let node = share(&url).unwrap();
             assert!(node["streamSettings"]["realitySettings"].get("mldsa65Verify").is_none());
             let current = share(&format!("{url}{key}")).unwrap();
-            assert_eq!(previous_share_ids(&current).unwrap(), vec![fingerprint(&node).unwrap()]);
+            assert_ne!(fingerprint(&current).unwrap(), fingerprint(&node).unwrap());
         }
     }
 
@@ -313,7 +271,7 @@ mod tests {
         assert_eq!(stream["grpcSettings"]["authority"], "edge.example");
         assert_eq!(stream["grpcSettings"]["multiMode"], true);
         let previous = share(&format!("{base}?security=tls&type=grpc&serviceName=svc")).unwrap();
-        assert!(previous_share_ids(&node).unwrap().contains(&fingerprint(&previous).unwrap()));
+        assert_ne!(fingerprint(&node).unwrap(), fingerprint(&previous).unwrap());
 
         let node = share(&format!("{base}?security=tls&type=xhttp&extra=%7B%22noSSEHeader%22%3Atrue%7D&fm=%7B%7D")).unwrap();
         assert_eq!(node["streamSettings"]["xhttpSettings"]["extra"]["noSSEHeader"], true);

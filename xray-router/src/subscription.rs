@@ -234,44 +234,15 @@ pub fn import() -> Result<()> {
     println!("{{\"success\":true,\"count\":{}}}", nodes.len());
     Ok(())
 }
-pub fn migrate_snapshots() -> Result<()> {
-    let _lock = update_lock()?;
-    for id in subscriptions() {
-        let source = format!("subscription_{id}");
-        if std::path::Path::new(&format!("{SNAPSHOT_DIR}/{source}.json")).try_exists()? {
-            continue;
-        }
-        match read_snapshot(&source) {
-            Ok(bytes) => save_snapshot(SNAPSHOT_DIR, &source, &bytes)?,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error.into()),
-        }
-    }
-    Ok(())
+pub fn read_snapshot(source: &str) -> std::io::Result<Vec<u8>> {
+    let directory = if source == "imported" { CONFIG_DIR } else { SNAPSHOT_DIR };
+    fs::read(format!("{directory}/{source}.json"))
 }
 
-pub fn read_snapshot(source: &str) -> std::io::Result<Vec<u8>> {
-    if source != "imported" {
-        for directory in [SNAPSHOT_DIR.to_owned(), format!("{}/subscriptions", crate::RUN)] {
-            match fs::read(format!("{directory}/{source}.json")) {
-                Ok(bytes) => return Ok(bytes),
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => return Err(error),
-            }
-        }
-    }
-    fs::read(format!("{CONFIG_DIR}/{source}.json"))
-}
 pub fn list() -> Result<Value> {
     let mut entries=vec![];
     let excluded = crate::get("main.hidden_nodes");
     let excluded: HashSet<_> = excluded.split_whitespace().collect();
-    let settings = crate::uci_output(&["-q", "show", "xray-router"]);
-    let references: HashSet<_> = settings.lines().filter_map(|line| line.split_once('='))
-        .flat_map(|(_, value)| value.trim_matches('\'').split_ascii_whitespace())
-        .map(|value| value.trim_matches('\'').strip_prefix("node:").unwrap_or(value.trim_matches('\'')))
-        .filter(|value| value.starts_with('@'))
-        .collect();
     let mut sources = vec![("imported".to_owned(), "default".to_owned())];
     for id in subscriptions() {
         sources.push((format!("subscription_{id}"), crate::get(&format!("{id}.label"))));
@@ -280,23 +251,10 @@ pub fn list() -> Result<Value> {
         let Ok(bytes) = read_snapshot(&source) else { continue; };
         let snapshot:Value=serde_json::from_slice(&bytes)?;
         if let Some(nodes)=snapshot["nodes"].as_array() {
-            let ids = nodes.iter().map(crate::node::fingerprint).collect::<Result<Vec<_>>>()?;
-            let previous = nodes.iter().map(crate::node::previous_share_ids)
-                .collect::<Result<Vec<_>>>()?;
             for (index,node) in nodes.iter().take(1024).enumerate() {
                 let server=node["settings"]["vnext"][0]["address"].as_str()
                     .or_else(||node["settings"]["servers"][0]["address"].as_str()).unwrap_or("");
-                let mut id = format!("@{source}:hash_{}", ids[index]);
-                for hash in &previous[index] {
-                    let alias = format!("@{source}:hash_{hash}");
-                    if !ids.contains(hash) && previous.iter().filter(|values| values.contains(hash)).count() == 1
-                        && (references.contains(alias.as_str())
-                            || !crate::get(&format!("{source}_hash_{hash}")).is_empty())
-                    {
-                        id = alias;
-                        break;
-                    }
-                }
+                let id = format!("@{source}:hash_{}", crate::node::fingerprint(node)?);
                 if excluded.contains(id.as_str()) { continue; }
                 entries.push(json!({"id":id,"source":source,"group":group,"index":index,
                     "protocol":node["protocol"].as_str().unwrap_or(""),"server":server.chars().take(32).collect::<String>(),

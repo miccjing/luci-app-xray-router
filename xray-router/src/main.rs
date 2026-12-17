@@ -182,10 +182,6 @@ fn node_outbound(node: &str) -> Result<Value> {
                 return Ok(node.clone());
             }
         }
-        let mut matching = nodes.iter().filter(|node| node::previous_share_ids(node).is_ok_and(|ids| ids.iter().any(|id| id == hash)));
-        if let Some(node) = matching.next().filter(|_| matching.next().is_none()) {
-            return Ok(node.clone());
-        }
         return Err("selected subscription node is no longer present".into());
     }
     if node.is_empty() || !node.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_') {
@@ -998,7 +994,6 @@ fn main() {
                 io::stdout().write_all(&bytes)?;
                 Ok(())
             }),
-        "subscription-migrate" => subscription::migrate_snapshots(),
         "check" => scheduled_node().and_then(|node| prepare(false, node.as_deref()))
             .map(|_| println!("Configuration valid"))
             .inspect_err(|error| system::event_detail("configuration_check_failed", &error.to_string())),

@@ -69,13 +69,16 @@ return view.extend({
         ]);
         const server = section.option(form.ListValue, 'upstream', _('主 DNS'));
         const backup = section.option(form.ListValue, 'backup_upstream', _('备用 DNS'),
-            _('请选择与主 DNS 不同的服务商，留空则只使用主 DNS。'));
+            _('Disabled 仅使用主 DNS。Local 通过本机 dnsmasq 查询，不走代理。公共 DNS 使用所选查询出口。'));
         for (const option of [server, backup]) {
             option.rmempty = true;
-            option.value('', option === server ? 'local' : '—');
+            if (option === backup) option.value('', 'Disabled');
+            option.value('localhost', 'Local');
             for (const url of presets) option.value(url, url);
         }
-        server.validate = (id, value) => !value || presets.has(value) || _('请选择有效的 DNS 上游');
+        server.default = 'localhost';
+        server.rmempty = false;
+        server.validate = (id, value) => value === 'localhost' || presets.has(value) || _('请选择有效的 DNS 上游');
         server.modalonly = true;
         backup.modalonly = true;
         backup.depends({path:'block','!reverse':true});
@@ -88,9 +91,7 @@ return view.extend({
             if (!second) return true;
             const primary = this.section.children.find(option => option.option === 'upstream');
             const first = String(primary.formvalue(id) ?? primary.cfgvalue(id) ?? '').trim();
-            if (!first || first === 'localhost' || second === 'localhost')
-                return _('双 DNS 需要填写两个明确的上游地址');
-            if (first === second) return _('备用 DNS 与主 DNS 不能相同');
+            if ((first || 'localhost') === second) return _('备用 DNS 与主 DNS 不能相同');
             return primary.validate(id, second);
         };
         const mode = section.option(form.ListValue, 'dns_mode', _('双 DNS 策略'),

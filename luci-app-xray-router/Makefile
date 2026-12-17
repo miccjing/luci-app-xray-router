@@ -2,7 +2,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_VERSION:=2026.12.1
-PKG_RELEASE:=23
+PKG_RELEASE:=24
 PKG_LICENSE:=Apache-2.0
 
 LUCI_TITLE:=LuCI support for Xray Router

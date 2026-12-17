@@ -182,6 +182,7 @@ fn parse_server(address: &str, listen: u16) -> Result<crate::dns_transport::Upst
 }
 
 struct Rule {
+    local_slot: Option<bool>, // false = primary, true = backup
     backup: Option<crate::dns_transport::Upstream>,
     mode: Mode,
     exit: String,
@@ -203,17 +204,17 @@ fn rules() -> Result<Vec<Rule>> {
         if !all && domains.is_empty() { return Err(format!("{section}: missing DNS match").into()); }
         let path = field("path");
         let address = field("upstream");
-        let local = (address.is_empty() || address == "localhost") && path != "block";
+        let local = address == "localhost" && path != "block";
         let listen = crate::number("main.dns_port", 1053)?;
         let upstream = if local { system_upstream()? } else if path == "block" {
             "127.0.0.1:1".parse()?
         } else { parse_server(&address, listen)? };
         let second = field("backup_upstream");
         let backup = if second.is_empty() || path == "block" { None } else {
-            if local || second == "localhost" {
-                return Err(format!("{section}: dual DNS requires explicit upstreams").into());
+            if local && second == "localhost" {
+                return Err(format!("{section}: duplicate DNS upstream").into());
             }
-            let other = parse_server(&second, listen)?;
+            let other = if second == "localhost" { system_upstream()? } else { parse_server(&second, listen)? };
             if matches!((&upstream, &other), (crate::dns_transport::Upstream::Url(a), crate::dns_transport::Upstream::Url(b)) if a == b) {
                 return Err(format!("{section}: duplicate DNS upstream").into());
             }
@@ -234,7 +235,12 @@ fn rules() -> Result<Vec<Rule>> {
             "aaaa" => Some(RecordType::AAAA),
             _ => return Err(format!("{section}: invalid DNS answer preference").into()),
         };
-        result.push(Rule { domains, upstream, backup, mode, direct: local || path=="direct", blocked:path=="block", port, preferred, exit:if local {"dnsmasq".into()} else {path} });
+        let local_slot = if local { Some(false) } else if second == "localhost" && backup.is_some() {
+            Some(true)
+        } else { None };
+        let direct = path == "direct" || (local && backup.is_none());
+        result.push(Rule { domains, upstream, backup, mode, direct, local_slot,
+            blocked: path == "block", port, preferred, exit: path });
     }
     Ok(result)
 }
@@ -374,11 +380,13 @@ impl Resolver {
         let dual = backup.is_some();
         let attempt = |upstream, secondary, deadline| {
             let request = &request;
+            let via_local = matched.is_some_and(|(_, r)| r.local_slot == Some(secondary));
+            let exit = if via_local { "dnsmasq" } else { exit };
             async move {
                 let started = Instant::now();
                 let exchange = tokio::time::timeout_at(
                     deadline,
-                    crate::dns_transport::exchange(packet, !direct, upstream, socks),
+                    crate::dns_transport::exchange(packet, !direct && !via_local, upstream, socks),
                 ).await;
                 let (result, failure) = match exchange {
                     Err(_) => (Err("DNS upstream timed out".into()), Some("timeout")),
@@ -685,6 +693,36 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn local_uses_dnsmasq_in_either_slot_with_unavailable_proxy() {
+        use hickory_proto::op::{Message, MessageType};
+        for secondary in [false, true] {
+            let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+            let local = || socket.local_addr().unwrap().into();
+            let remote = || "192.0.2.1:53".parse().unwrap();
+            let resolver = Resolver {
+                system: local(), local: None, socks: 0,
+                rules: Arc::new(vec![Rule {
+                    local_slot: Some(secondary), domains: vec![],
+                    upstream: if secondary { remote() } else { local() },
+                    backup: Some(if secondary { local() } else { remote() }),
+                    mode: Mode::Failover, direct: false, blocked: false,
+                    port: None, preferred: None, exit: "proxy".into(),
+                }]),
+                cache: Arc::new(crate::dns_cache::Cache::new(8)), flights: Arc::default(),
+            };
+            let task = tokio::spawn(async move {
+                let mut buf = [0; 512];
+                let (len, peer) = socket.recv_from(&mut buf).await.unwrap();
+                let mut reply = Message::from_vec(&buf[..len]).unwrap();
+                reply.set_message_type(MessageType::Response);
+                socket.send_to(&reply.to_vec().unwrap(), peer).await.unwrap();
+            });
+            resolver.resolve(&query()).await.unwrap();
+            task.await.unwrap();
+        }
+    }
+
+    #[tokio::test]
     async fn dual_dns_paths() {
         use hickory_proto::op::{Message, MessageType, ResponseCode};
         for (mode, code, expect_backup) in [
@@ -700,6 +738,7 @@ mod tests {
                 system: primary.local_addr().unwrap().into(),
                 local: None, socks: 0,
                 rules: Arc::new(vec![Rule {
+                    local_slot: None,
                     domains: vec![], upstream: primary.local_addr().unwrap().into(),
                     backup: Some(backup.local_addr().unwrap().into()), mode,
                     direct: true, blocked: false, port: None, preferred: None, exit: "direct".into(),
@@ -836,6 +875,7 @@ mod tests {
             local: None,
             socks: port,
             rules: Arc::new(vec![Rule {
+                local_slot: None,
                 domains: vec![], backup: Some(direct.local_addr().unwrap().into()), mode: Mode::Smart,
                 upstream: "1.1.1.1:53".parse().unwrap(),
                 direct: false,

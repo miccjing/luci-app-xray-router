@@ -26,3 +26,16 @@ make package/luci-app-xray-router/luci-app-xray-router/compile -j1 V=s
 以各包 Makefile 为版本与依赖的来源。内核模块须与目标固件匹配。构建目录、固件包和本机配置留在 Git 之外。Xray Router 与 LuCI 源码采用 Apache-2.0。xray-rust 上游采用 MPL-2.0，源码在构建时按 Makefile 下载。
 
 运行配置保存在 `/etc/config/xray-router`，服务通过 `/etc/init.d/xray-router` 管理。LuCI 入口为 `/admin/services/xray-router`，订阅使用独立的 `config subscription` 节。
+
+### DNS 默认规则与升级
+
+新安装按顺序使用两条智能双 DNS 规则。引导 DNS 为 `223.5.5.5:53`，监听端口为 `1053`，缓存上限为 512 条。
+
+| 匹配 | 主 DNS | 备用 DNS | 公共 DNS 出口 |
+| --- | --- | --- | --- |
+| `geosite:cn` | `https://doh.pub/dns-query` | Local | 直连 |
+| 其余域名 | `https://1.1.1.1/dns-query` | `https://8.8.8.8/dns-query` | 默认代理 |
+
+Local 使用本机 dnsmasq，独立于代理出口。智能模式会根据近期表现选择先查询的上游。要禁用备用 DNS，请选择 Disabled。
+
+升级会保留已有 UCI 配置。旧版使用空主 DNS 表示本地解析的规则，请在升级前将 `upstream` 显式设为 `localhost`。订阅快照仅从 `/etc/xray-router/subscriptions/` 读取，手动导入仍用 `/etc/xray-router/imported.json`。旧版订阅缺失时需重新更新，旧指纹引用需在节点、分流和定时切换设置中重新选择。
