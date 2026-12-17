@@ -107,28 +107,87 @@ case "$1:$2" in
 		command -v flock >/dev/null || exit 1
 		mkdir -p "$state" || exit 1
 		exec 9>"$state/lock" || exit 1
-		if ! flock -n 9; then
-			if [ "$2" = subscription_update ]; then
-				printf '{"running":false,"success":false,"busy":true}\n'
-				exit 0
+		if [ "$2" = subscription_status ]; then
+			if flock -n 9; then
+				if [ -s "$state/result.json" ]; then
+					cat "$state/result.json"
+				else
+					printf '{"running":false,"success":false,"error":"interrupted"}\n'
+				fi
+			elif [ -s "$state/progress.json" ]; then
+				cat "$state/progress.json"
+			else
+				printf '{"running":true,"success":false}\n'
 			fi
-			printf '{"running":true,"success":false}\n'
-		elif [ "$2" = subscription_status ]; then
-			case "$(cat "$state/result" 2>/dev/null)" in
-				0) printf '{"running":false,"success":true}\n' ;;
-				*) printf '{"running":false,"success":false}\n' ;;
-			esac
-		else
-			IFS= read -r request || :
-			section=$(printf '%s' "$request" | jsonfilter -e '@.section')
-			case "$section" in *[!a-zA-Z0-9_]*) exit 2 ;; esac
-			rm -f "$state/result"
-			(
-				timeout 300 /usr/bin/xray-router subscription-update "$section" >/dev/null 2>&1
-				printf '%s\n' "$?" >"$state/result"
-			) </dev/null >/dev/null 2>&1 &
-			printf '{"running":true,"success":false}\n'
+			exit 0
 		fi
+		if ! flock -n 9; then
+			printf '{"running":false,"success":false,"busy":true}\n'
+			exit 0
+		fi
+		IFS= read -r request || :
+		section=$(printf '%s' "$request" | jsonfilter -e '@.section')
+		case "$section" in *[!a-zA-Z0-9_]*) exit 2 ;; esac
+		rm -f "$state/result.json" "$state/progress.json"
+		(
+			# Only publish validated section IDs, counters and fixed error codes.
+			# Download errors may contain credentials and must stay out of RPC responses.
+			if [ -n "$section" ]; then
+				set -- "$section"
+			else
+				set -- $(uci -q -X show xray-router | sed -n 's/^xray-router\.\([a-zA-Z0-9_]*\)=subscription$/\1/p')
+			fi
+			total=$#
+			done_count=0
+			failures=
+			success=true
+			[ "$total" -gt 0 ] || success=false
+			for id in "$@"; do
+				attempt=1
+				while :; do
+					printf '{"running":true,"success":false,"completed":%d,"total":%d,"current":"%s","attempt":%d}\n' \
+						"$done_count" "$total" "$id" "$attempt" >"$state/progress.tmp"
+					mv "$state/progress.tmp" "$state/progress.json"
+					if command -v timeout >/dev/null 2>&1; then
+						message=$(timeout 90 /usr/bin/xray-router subscription-update "$id" 2>&1)
+					else
+						message=$(/usr/bin/xray-router subscription-update "$id" 2>&1)
+					fi
+					rc=$?
+					[ "$rc" = 0 ] && break
+					case "$message" in
+						*"error sending request"*|*"error decoding response body"*|*"error reading a body"*) reason=network ;;
+						*"cannot lock subscription updates"*) reason=busy ;;
+						*"HTTP status server error"*) reason=server ;;
+						*"HTTP status client error"*"429"*) reason=rate ;;
+						*"HTTP status client error"*) reason=http ;;
+						*"certificate verification failed"*) reason=certificate ;;
+						*"redirect refused"*) reason=redirect ;;
+						*"unknown subscription"*|*"requires HTTPS"*|*"relative URL"*) reason=config ;;
+						*"too large"*|*"exceeds"*) reason=limit ;;
+						*"rejected imported"*|*"unsupported"*|*"no proxy nodes"*|*"invalid"*|*"base64"*) reason=format ;;
+						*) reason=other ;;
+					esac
+					case "$rc" in 124|137|143) reason=timeout ;; 126|127) reason=missing ;; esac
+					case "$reason" in
+						network|busy|server)
+							if [ "$attempt" -lt 3 ]; then
+								sleep $((attempt * attempt * 2))
+								attempt=$((attempt + 1))
+								continue
+							fi ;;
+					esac
+					success=false
+					failures="$failures${failures:+,}\"$id\":\"$reason\""
+					break
+				done
+				done_count=$((done_count + 1))
+			done
+			printf '{"running":false,"success":%s,"total":%d,"failures":{%s}}\n' \
+				"$success" "$total" "$failures" >"$state/result.tmp"
+			mv "$state/result.tmp" "$state/result.json"
+		) </dev/null >/dev/null 2>&1 &
+		printf '{"running":true,"success":false}\n'
 		;;
 	call:start|call:stop|call:restart|call:check)
 		IFS= read -r request || :

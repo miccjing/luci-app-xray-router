@@ -822,6 +822,7 @@ fn run() -> Result<()> {
                             next_schedule_check += Duration::from_secs(45);
                         }
                     }
+                    dns::proxy_replaced();
                     ready = Some(active_state(&selection, scheduled.is_some())?);
                 }
                 Ok(None) => {}

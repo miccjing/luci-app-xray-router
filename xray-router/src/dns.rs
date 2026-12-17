@@ -18,6 +18,29 @@ type Flights =
 
 const QUERY_TIMEOUT: Duration = Duration::from_secs(5);
 
+static PROXY_GENERATION: AtomicU64 = AtomicU64::new(0);
+
+pub fn proxy_replaced() {
+    crate::dns_transport::retire_proxy_clients();
+    if let Some(mut paths) = PATHS.get().and_then(|m| m.lock().ok()) {
+        for stats in paths.values_mut().filter(|s| s.exit != "direct" && s.exit != "dnsmasq") {
+            stats.updated = None;
+            stats.penalty = 0;
+            stats.latency = 0;
+        }
+    }
+    PROXY_GENERATION.fetch_add(1, Ordering::Release);
+}
+
+// In-flight answers for a retired exit cannot populate the new generation.
+fn cache_key(packet: &[u8], path: usize, direct: bool) -> Vec<u8> {
+    let mut key = crate::dns_cache::Cache::key(packet, path);
+    if !direct {
+        key.extend_from_slice(&PROXY_GENERATION.load(Ordering::Acquire).to_le_bytes());
+    }
+    key
+}
+
 pub static QUERIES: AtomicU64 = AtomicU64::new(0);
 pub static FAILURES: AtomicU64 = AtomicU64::new(0);
 pub static CACHE_HITS: AtomicU64 = AtomicU64::new(0);
@@ -33,14 +56,19 @@ struct PathCounters {
     upstream_errors: u64,
     last_response_code: Option<String>,
     last_ms: u64,
+    latency: u64,
+    penalty: u64,
+    updated: Option<Instant>,
+    rejected: u64,
+    slow: u64,
 }
 
-static PATHS: OnceLock<Mutex<std::collections::BTreeMap<usize, PathCounters>>> = OnceLock::new();
+static PATHS: OnceLock<Mutex<std::collections::BTreeMap<(usize, bool), PathCounters>>> = OnceLock::new();
 
 pub fn path_statistics() -> serde_json::Value {
     PATHS.get().and_then(|paths| paths.lock().ok())
-        .map(|paths| serde_json::Value::Array(paths.iter().map(|(path, stats)| serde_json::json!({
-            "rule": path.checked_sub(3).map(|index| index + 1),
+        .map(|paths| serde_json::Value::Array(paths.iter().map(|((path, backup), stats)| serde_json::json!({
+            "backup": backup, "rejected":stats.rejected, "slow":stats.slow, "rule": path.checked_sub(3).map(|index| index + 1),
             "upstream":stats.upstream, "exit":stats.exit, "requests":stats.requests,
             "failures":stats.failures, "timeouts":stats.timeouts,
             "invalid_responses":stats.invalid_responses, "upstream_errors":stats.upstream_errors,
@@ -129,7 +157,33 @@ pub(crate) async fn exchange(
         Ok(response)
     }
 }
+#[derive(Clone, Copy, PartialEq)]
+enum Mode { Smart, Failover, Parallel }
+
+fn parse_server(address: &str, listen: u16) -> Result<crate::dns_transport::Upstream> {
+    let normalized = if let Ok(ip) = address.trim_matches(['[', ']']).parse::<std::net::IpAddr>() {
+        format!("udp://{}", SocketAddr::new(ip, 53))
+    } else if address.parse::<SocketAddr>().is_ok() {
+        format!("udp://{address}")
+    } else {
+        address.to_owned()
+    };
+    let url = reqwest::Url::parse(&normalized)?;
+    let host = url.host_str().unwrap_or("").trim_matches(['[', ']']);
+    let ip = host.parse::<std::net::IpAddr>().ok();
+    if url.port() == Some(0) || url.fragment().is_some() || (url.scheme() == "udp" && ip.is_none()) {
+        return Err("invalid DNS upstream".into());
+    }
+    if (ip.is_some_and(|ip| ip.is_loopback() || ip.is_unspecified()) || host.trim_end_matches('.') == "localhost")
+        && url.port_or_known_default().unwrap_or(53) == listen {
+        return Err("DNS resolver loop".into());
+    }
+    normalized.parse()
+}
+
 struct Rule {
+    backup: Option<crate::dns_transport::Upstream>,
+    mode: Mode,
     exit: String,
     domains: Vec<crate::routing::DomainPattern>,
     upstream: crate::dns_transport::Upstream,
@@ -150,24 +204,27 @@ fn rules() -> Result<Vec<Rule>> {
         let path = field("path");
         let address = field("upstream");
         let local = (address.is_empty() || address == "localhost") && path != "block";
-        let upstream = if local {
-            system_upstream()?
-        } else {
-            let native_address = if let Ok(ip) = address.trim_matches(['[', ']']).parse::<std::net::IpAddr>() {
-                Some(format!("udp://{}", SocketAddr::new(ip, 53)))
-            } else if address.parse::<SocketAddr>().is_ok() {
-                Some(format!("udp://{address}"))
-            } else {
-                None
-            };
-            (if path == "block" { "127.0.0.1:1" } else { native_address.as_deref().unwrap_or(&address) })
-                .parse().map_err(|_| format!("{section}: invalid DNS upstream"))?
+        let listen = crate::number("main.dns_port", 1053)?;
+        let upstream = if local { system_upstream()? } else if path == "block" {
+            "127.0.0.1:1".parse()?
+        } else { parse_server(&address, listen)? };
+        let second = field("backup_upstream");
+        let backup = if second.is_empty() || path == "block" { None } else {
+            if local || second == "localhost" {
+                return Err(format!("{section}: dual DNS requires explicit upstreams").into());
+            }
+            let other = parse_server(&second, listen)?;
+            if matches!((&upstream, &other), (crate::dns_transport::Upstream::Url(a), crate::dns_transport::Upstream::Url(b)) if a == b) {
+                return Err(format!("{section}: duplicate DNS upstream").into());
+            }
+            Some(other)
         };
-        let port = crate::number("main.dns_port", 1053)?;
-        if matches!(&upstream, crate::dns_transport::Upstream::Socket(a) if a.ip().is_loopback() && a.port()==port) {
-            return Err("DNS resolver loop".into());
-        }
-
+        let mode = match field("dns_mode").as_str() {
+            "" | "smart" => Mode::Smart,
+            "failover" => Mode::Failover,
+            "parallel" => Mode::Parallel,
+            _ => return Err("invalid DNS mode".into()),
+        };
         let port = path.strip_prefix("node:").and_then(|id| ports.get(id)).copied();
         if port.is_none() && !["direct","block","proxy"].contains(&path.as_str()) { return Err("invalid DNS node".into()); }
         use hickory_proto::rr::RecordType;
@@ -177,7 +234,7 @@ fn rules() -> Result<Vec<Rule>> {
             "aaaa" => Some(RecordType::AAAA),
             _ => return Err(format!("{section}: invalid DNS answer preference").into()),
         };
-        result.push(Rule { domains, upstream, direct: local || path=="direct", blocked:path=="block", port, preferred, exit:if local {"dnsmasq".into()} else {path} });
+        result.push(Rule { domains, upstream, backup, mode, direct: local || path=="direct", blocked:path=="block", port, preferred, exit:if local {"dnsmasq".into()} else {path} });
     }
     Ok(result)
 }
@@ -192,6 +249,27 @@ struct Resolver {
     cache: Arc<crate::dns_cache::Cache>,
     flights: Flights,
 }
+// Use only recent samples for this rule. A healthy first answer cancels the hedge.
+fn plan(path: usize, mode: Mode, direct: bool) -> (bool, Duration) {
+    if mode == Mode::Parallel { return (false, Duration::ZERO); }
+    if mode == Mode::Failover { return (false, QUERY_TIMEOUT); }
+    let paths = PATHS.get().and_then(|m| m.lock().ok());
+    let sample = |backup| paths.as_ref().and_then(|p| p.get(&(path, backup)))
+        .filter(|s| s.updated.is_some_and(|time| time.elapsed() < Duration::from_secs(60)))
+        .map(|s| (s.latency, s.penalty)).unwrap_or((0, 0));
+    let a = sample(false);
+    let b = sample(true);
+    let reverse = a.0 + a.1 > b.0 + b.1 + 50 && (b.0 > 0 || a.1 > 0);
+    let latency = if reverse { b.0 } else { a.0 };
+    // Keep the cold-start budget: a TLS handshake may take several RTTs.
+    let delay = if direct && latency > 0 {
+        (latency * 2 + 100).clamp(150, 800)
+    } else {
+        (latency * 2 + 100).clamp(300, 800)
+    };
+    (reverse, Duration::from_millis(delay))
+}
+
 impl Resolver {
     fn protect(response: &hickory_proto::op::Message, direct: bool) -> Result<()> {
         if !direct {
@@ -253,7 +331,7 @@ impl Resolver {
                 }
             }
         }
-        let key = crate::dns_cache::Cache::key(packet, path);
+        let key = cache_key(packet, path, direct);
         if let Some(mut response) = self.cache.get(&key, request.id()) {
             *response.queries_mut() = request.queries().to_vec();
             Self::protect(&response, direct)?;
@@ -292,39 +370,96 @@ impl Resolver {
             }
             return Ok(response.to_vec()?);
         }
-        let started = Instant::now();
-        let exchange = tokio::time::timeout_at(
-            deadline,
-            crate::dns_transport::exchange(packet, !direct, upstream, socks),
-        ).await;
-        let (result, failure) = match exchange {
-            Err(_) => (Err("DNS upstream timed out".into()), Some("timeout")),
-            Ok(Err(error)) => (Err(error), Some("upstream")),
-            Ok(Ok(response)) => {
-                let validated = hickory_proto::op::Message::from_vec(&response).ok().filter(|message| {
-                    response.get(2).is_some_and(|flags| flags & 0x80 != 0)
-                        && message.id() == request.id() && message.queries() == request.queries()
-                });
-                match validated {
-                    Some(message) => (Ok((response, message)), None),
-                    None => (Err("invalid DNS upstream response".into()), Some("invalid")),
+        let backup = matched.and_then(|(_, rule)| rule.backup.as_ref().map(|server| (server, rule.mode)));
+        let dual = backup.is_some();
+        let attempt = |upstream, secondary, deadline| {
+            let request = &request;
+            async move {
+                let started = Instant::now();
+                let exchange = tokio::time::timeout_at(
+                    deadline,
+                    crate::dns_transport::exchange(packet, !direct, upstream, socks),
+                ).await;
+                let (result, failure) = match exchange {
+                    Err(_) => (Err("DNS upstream timed out".into()), Some("timeout")),
+                    Ok(Err(error)) => (Err(error), Some("upstream")),
+                    Ok(Ok(response)) => {
+                        let validated = hickory_proto::op::Message::from_vec(&response).ok().filter(|message| {
+                            response.get(2).is_some_and(|flags| flags & 0x80 != 0)
+                                && message.id() == request.id() && message.queries() == request.queries()
+                        });
+                        match validated {
+                            Some(message) if dual && (message.truncated() || !matches!(message.response_code(),
+                                hickory_proto::op::ResponseCode::NoError | hickory_proto::op::ResponseCode::NXDomain)) =>
+                                (Err("DNS upstream returned unusable response".into()), Some("rejected")),
+                            Some(message) => (Ok((response, message)), None),
+                            None => (Err("invalid DNS upstream response".into()), Some("invalid")),
+                        }
+                    }
+                };
+                if let Ok(mut paths) = PATHS.get_or_init(|| Mutex::new(Default::default())).lock() {
+                    let stats = paths.entry((path, secondary)).or_insert_with(|| PathCounters {
+                        upstream:upstream.endpoint(), exit:exit.to_owned(), ..Default::default()
+                    });
+                    stats.requests += 1;
+                    stats.last_ms = started.elapsed().as_millis() as u64;
+                    stats.last_response_code = result.as_ref().ok().map(|(_, message)| format!("{:?}", message.response_code()));
+                    stats.updated = Some(Instant::now());
+                    stats.penalty = (stats.penalty * 3 + if failure.is_some() { 2400 } else { 0 }) / 4;
+                    if failure.is_none() {
+                        stats.latency = if stats.latency == 0 { stats.last_ms } else { (stats.latency * 3 + stats.last_ms) / 4 };
+                    }
+                    match failure {
+                        Some("rejected") => { stats.rejected += 1; stats.failures += 1; }
+                        Some("timeout") => { stats.timeouts += 1; stats.failures += 1; }
+                        Some("invalid") => { stats.invalid_responses += 1; stats.failures += 1; }
+                        Some(_) => { stats.upstream_errors += 1; stats.failures += 1; }
+                        None => {}
+                    }
                 }
+                result.map_err(|error: Box<dyn std::error::Error>| error.to_string())
             }
         };
-        if let Ok(mut paths) = PATHS.get_or_init(|| Mutex::new(Default::default())).lock() {
-            let stats = paths.entry(path).or_insert_with(|| PathCounters {
-                upstream:upstream.endpoint(), exit:exit.to_owned(), ..Default::default()
-            });
-            stats.requests += 1;
-            stats.last_ms = started.elapsed().as_millis() as u64;
-            stats.last_response_code = result.as_ref().ok().map(|(_, message)| format!("{:?}", message.response_code()));
-            match failure {
-                Some("timeout") => { stats.timeouts += 1; stats.failures += 1; }
-                Some("invalid") => { stats.invalid_responses += 1; stats.failures += 1; }
-                Some(_) => { stats.upstream_errors += 1; stats.failures += 1; }
-                None => {}
+        let result = if let Some((other, mode)) = backup {
+            let (reverse, delay) = plan(path, mode, direct);
+            let (first, second) = if reverse { (other, upstream) } else { (upstream, other) };
+            let now = tokio::time::Instant::now();
+            let first_deadline = if mode == Mode::Failover { now + (deadline - now) / 2 } else { deadline };
+            let primary = attempt(first, reverse, first_deadline);
+            let alternate = attempt(second, !reverse, deadline);
+            tokio::pin!(primary, alternate);
+            tokio::select! {
+                biased;
+                answer = &mut primary, if mode != Mode::Parallel => match answer {
+                    Ok(reply) => Ok(reply),
+                    Err(_) => alternate.await,
+                },
+                _ = tokio::time::sleep(delay) => {
+                    tokio::select! {
+                        answer = &mut primary => match answer {
+                            Ok(reply) => Ok(reply),
+                            Err(_) => alternate.await,
+                        },
+                        answer = &mut alternate => match answer {
+                            Ok(reply) => {
+                                if mode == Mode::Smart {
+                                    if let Some(mut paths) = PATHS.get().and_then(|m| m.lock().ok()) {
+                                        let stats = paths.entry((path, reverse)).or_insert_with(|| PathCounters {
+                                            upstream:first.endpoint(), exit:exit.to_owned(), ..Default::default()
+                                        });
+                                        stats.slow += 1;
+                                        stats.penalty = (stats.penalty + 300).min(2400);
+                                        stats.updated = Some(Instant::now());
+                                    }
+                                }
+                                Ok(reply)
+                            },
+                            Err(_) => primary.await,
+                        },
+                    }
+                }
             }
-        }
+        } else { attempt(upstream, false, deadline).await };
         let (response, message) = result?;
         Self::protect(&message, direct)?;
         self.cache.insert(key, message);
@@ -549,6 +684,64 @@ mod tests {
         assert_eq!(response.to_vec().unwrap(), wire);
     }
 
+    #[tokio::test]
+    async fn dual_dns_paths() {
+        use hickory_proto::op::{Message, MessageType, ResponseCode};
+        for (mode, code, expect_backup) in [
+            (Mode::Smart, None, true),
+            (Mode::Failover, Some(ResponseCode::ServFail), true),
+            (Mode::Parallel, Some(ResponseCode::Refused), true),
+            (Mode::Failover, Some(ResponseCode::NXDomain), false),
+            (Mode::Failover, Some(ResponseCode::NoError), false),
+        ] {
+            let primary = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+            let backup = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+            let r = Resolver {
+                system: primary.local_addr().unwrap().into(),
+                local: None, socks: 0,
+                rules: Arc::new(vec![Rule {
+                    domains: vec![], upstream: primary.local_addr().unwrap().into(),
+                    backup: Some(backup.local_addr().unwrap().into()), mode,
+                    direct: true, blocked: false, port: None, preferred: None, exit: "direct".into(),
+                }]),
+                cache: Arc::new(crate::dns_cache::Cache::new(8)), flights: Arc::default(),
+            };
+            let serve = |socket: UdpSocket, code| tokio::spawn(async move {
+                let mut buf = [0; 512];
+                let (len, peer) = socket.recv_from(&mut buf).await.unwrap();
+                let mut reply = Message::from_vec(&buf[..len]).unwrap();
+                reply.set_message_type(MessageType::Response).set_response_code(code);
+                socket.send_to(&reply.to_vec().unwrap(), peer).await.unwrap();
+            });
+            let _first = if let Some(value) = code { Some(serve(primary, value)) } else { None };
+            let other = serve(backup, ResponseCode::NoError);
+            let answer = tokio::time::timeout(Duration::from_secs(2), r.resolve(&query())).await.unwrap().unwrap();
+            assert_eq!(Message::from_vec(&answer).unwrap().response_code(),
+                if expect_backup { ResponseCode::NoError } else { code.unwrap() });
+            assert_eq!(tokio::time::timeout(Duration::from_millis(50), other).await.is_ok(), expect_backup);
+        }
+    }
+
+    #[test]
+    fn switch_invalidates_only_proxy_keys() {
+        let direct = cache_key(&query(), 3, true);
+        let proxy = cache_key(&query(), 4, false);
+        proxy_replaced();
+        assert_eq!(direct, cache_key(&query(), 3, true));
+        assert_ne!(proxy, cache_key(&query(), 4, false));
+    }
+
+    #[test]
+    fn adaptive_delay_keeps_cold_and_proxy_budget() {
+        let path = 999;
+        assert_eq!(plan(path, Mode::Smart, true).1.as_millis(), 300);
+        PATHS.get_or_init(Default::default).lock().unwrap().insert((path, false), PathCounters {
+            latency: 26, updated: Some(Instant::now()), exit: "direct".into(), ..Default::default()
+        });
+        assert_eq!(plan(path, Mode::Smart, true).1.as_millis(), 152);
+        assert_eq!(plan(path, Mode::Smart, false).1.as_millis(), 300);
+    }
+
     fn query() -> Vec<u8> {
         vec![
             0x12, 0x34, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, b'a', 0, 0, 1, 0, 1,
@@ -643,7 +836,7 @@ mod tests {
             local: None,
             socks: port,
             rules: Arc::new(vec![Rule {
-                domains: vec![],
+                domains: vec![], backup: Some(direct.local_addr().unwrap().into()), mode: Mode::Smart,
                 upstream: "1.1.1.1:53".parse().unwrap(),
                 direct: false,
                 blocked: false,

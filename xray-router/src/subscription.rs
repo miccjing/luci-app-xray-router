@@ -1,6 +1,6 @@
 use crate::Result;
 use serde_json::{json, Value};
-use std::{collections::HashSet, fs::{self, File, OpenOptions}, os::unix::fs::OpenOptionsExt, time::Duration};
+use std::{collections::HashSet, fs::{self, File, OpenOptions}, os::unix::fs::OpenOptionsExt};
 
 const LIMIT: usize = 2 * 1024 * 1024;
 const CONFIG_DIR: &str = "/etc/xray-router";
@@ -114,30 +114,65 @@ pub async fn update() -> Result<()> {
     Ok(())
 }
 
+// Pass the URL through stdin, never argv, and do not load the user's curlrc.
+fn curl_download(url: &reqwest::Url) -> Result<Vec<u8>> {
+    use std::io::{Read, Write};
+    use std::process::{Command, Stdio};
+
+    let mut child = Command::new("/usr/bin/curl")
+        .args(["-q", "--silent", "--globoff", "--proto", "=https",
+            "--connect-timeout", "8", "--max-time", "25", "--max-filesize",
+            &LIMIT.to_string(), "--user-agent", "v2rayNG", "--write-out",
+            "%{http_code}", "--config", "-"])
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
+    let mut bytes = Vec::new();
+    let transfer = (|| -> std::io::Result<()> {
+        let mut input = child.stdin.take().ok_or_else(|| std::io::Error::other("missing curl stdin"))?;
+        writeln!(input, "url = {}", serde_json::to_string(url.as_str())?)?;
+        drop(input);
+        child.stdout.take().ok_or_else(|| std::io::Error::other("missing curl stdout"))?
+            .take((LIMIT + 4) as u64).read_to_end(&mut bytes)?;
+        Ok(())
+    })();
+    if transfer.is_err() || bytes.len() > LIMIT + 3 {
+        let _ = child.kill();
+    }
+    let status = child.wait()?;
+    transfer?;
+    if status.code() == Some(63) || bytes.len() > LIMIT + 3 {
+        return Err("subscription too large".into());
+    }
+    if status.code() == Some(60) {
+        return Err("subscription certificate verification failed".into());
+    }
+    if !status.success() {
+        return Err("error sending request".into());
+    }
+    split_response(bytes)
+}
+
+fn split_response(mut bytes: Vec<u8>) -> Result<Vec<u8>> {
+    if bytes.len() < 3 {
+        return Err("error sending request".into());
+    }
+    let code = bytes.split_off(bytes.len() - 3);
+    match code.as_slice() {
+        [b'2', _, _] => Ok(bytes),
+        [b'5', _, _] => Err("HTTP status server error".into()),
+        b"429" => Err("HTTP status client error 429".into()),
+        [b'3', _, _] => Err("subscription redirect refused".into()),
+        _ => Err("HTTP status client error".into()),
+    }
+}
+
 async fn update_source(source: &str, url: &str) -> Result<()> {
     let parsed = reqwest::Url::parse(url)?;
     if parsed.scheme() != "https" || !parsed.username().is_empty() || parsed.password().is_some() {
         return Err("subscription requires HTTPS without URL credentials".into());
     }
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(30))
-        .user_agent("v2rayNG")
-        .redirect(reqwest::redirect::Policy::none())
-        .build()?;
-    let mut response = client
-        .get(parsed)
-        .send()
-        .await
-        .map_err(|e| e.without_url())?
-        .error_for_status()
-        .map_err(|e| e.without_url())?;
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|error| error.without_url())? {
-        if bytes.len() + chunk.len() > LIMIT {
-            return Err("subscription too large".into());
-        }
-        bytes.extend_from_slice(&chunk);
-    }
+    let bytes = tokio::task::spawn_blocking(move || {
+        curl_download(&parsed).map_err(|error| error.to_string())
+    }).await??;
     let nodes = parse(&bytes)?;
     validate(&nodes)?;
     // The previous snapshot survives any download or validation error.
@@ -275,6 +310,13 @@ pub fn list() -> Result<Value> {
 mod tests {
     use super::*;
     use base64::{engine::general_purpose::STANDARD, Engine};
+    #[test]
+    fn curl_status_is_never_imported_as_content() {
+        assert_eq!(split_response(b"node123200".to_vec()).unwrap(), b"node123");
+        for response in ["", "00", "body301", "body401", "body429", "body500"] {
+            assert!(split_response(response.as_bytes().to_vec()).is_err());
+        }
+    }
     #[test]
     fn json_base64_and_deduplication() {
         let raw = br#"[{"protocol":"socks","tag":"a","settings":{"servers":[{"address":"127.0.0.1","port":1080}]}},{"protocol":"socks","tag":"b","settings":{"servers":[{"address":"127.0.0.1","port":1080}]}}]"#;

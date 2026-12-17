@@ -29,7 +29,7 @@ function formatTraffic(value, rate) {
 return view.extend({
 	render() {
 		const table = E('table', {class: 'table'});
-		const dnsPaths = E('table', {class: 'table'});
+		const dnsPaths = E('table', {class: 'table', style: 'white-space:nowrap;width:max-content;min-width:100%'});
 		const fields = {
 			proxy_upload_bytes: _('Proxy upload bytes'), proxy_download_bytes: _('Proxy download bytes'),
 			proxy_upload_bytes_per_second: _('Proxy upload bytes/s'), proxy_download_bytes_per_second: _('Proxy download bytes/s'),
@@ -45,15 +45,17 @@ return view.extend({
 				E('tr', {class: 'tr'}, [E('th', {class: 'th', scope: 'row'}, label),
 					E('td', {class: 'td'}, key.includes('_bytes') ? formatTraffic(data[key], key.endsWith('_per_second')) :
 						formatQuantity(data[key], key.endsWith('_packets') ? _('包') : _('次')))])));
-			const header = [_('规则'), _('DNS 上游'), _('出口'), _('查询'), _('超时'), _('通信错误'),
-				_('无效响应'), _('最近响应码'), _('最近耗时')];
+			const header = [_('规则'), _('DNS 上游'), _('出口'), _('已完成'), _('成功率'), _('慢响应切换'), _('超时'), _('通信错误'),
+				_('无效响应'), _('异常应答'), _('最近响应码'), _('最近耗时')];
 			const paths = Array.isArray(data.dns_paths) ? data.dns_paths : [];
 			dom.content(dnsPaths, [
 				E('thead', {}, E('tr', {class:'tr'}, header.map(label => E('th', {class:'th', scope:'col'}, label)))),
 				E('tbody', {}, paths.length ? paths.map(path => E('tr', {class:'tr'},
-					[path.rule ?? '—', path.upstream, path.exit, formatQuantity(path.requests, _('次')), formatQuantity(path.timeouts, _('次')),
+					[path.rule == null ? '—' : String(path.rule) + (path.backup ? _('备') : _('主')), path.upstream, path.exit, formatQuantity(path.requests, _('次')),
+                        path.requests ? (100 * (1 - path.failures / path.requests)).toFixed(1) + '%' : '—',
+                        formatQuantity(path.slow || 0, _('次')), formatQuantity(path.timeouts, _('次')),
 						formatQuantity(path.upstream_errors, _('次')), formatQuantity(path.invalid_responses, _('次')),
-						path.last_response_code || '—', formatQuantity(path.last_ms, 'ms')]
+						formatQuantity(path.rejected || 0, _('次')), path.last_response_code || '—', path.requests ? formatQuantity(path.last_ms, 'ms') : '—']
 						.map(value => E('td', {class:'td'}, String(value)))))
 					: E('tr', {class:'tr'}, E('td', {class:'td', colspan:header.length}, _('暂无 DNS 上游请求记录'))))
 			]);

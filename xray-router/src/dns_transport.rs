@@ -153,16 +153,23 @@ pub async fn exchange(
 }
 
 // Keep independent connection pools for each SOCKS exit and DNS override.
+use std::{collections::HashMap, sync::{Mutex, OnceLock}};
+
+type PoolKey = (Option<u16>, Option<(String, SocketAddr)>);
+static CLIENTS: OnceLock<Mutex<HashMap<PoolKey, reqwest::Client>>> = OnceLock::new();
+
+// The local SOCKS ports are reused when the proxy core is replaced.
+pub fn retire_proxy_clients() {
+    if let Some(mut clients) = CLIENTS.get().and_then(|clients| clients.lock().ok()) {
+        clients.retain(|(port, _), _| port.is_none());
+    }
+}
+
 fn doh_client(
     socks: Option<u16>,
     host: &str,
     address: Option<SocketAddr>,
 ) -> Result<reqwest::Client> {
-    use std::{collections::HashMap, sync::{Mutex, OnceLock}};
-
-    type PoolKey = (Option<u16>, Option<(String, SocketAddr)>);
-    static CLIENTS: OnceLock<Mutex<HashMap<PoolKey, reqwest::Client>>> = OnceLock::new();
-
     let key = (socks, address.map(|address| (host.to_owned(), address)));
     let mut clients = CLIENTS.get_or_init(Default::default)
         .lock().map_err(|_| "DNS connection pool lock failed")?;
@@ -172,7 +179,7 @@ fn doh_client(
 
     let mut builder = reqwest::Client::builder()
         .timeout(Duration::from_secs(5))
-        .pool_idle_timeout(Duration::from_secs(30))
+        .pool_idle_timeout(Duration::from_secs(if socks.is_some() { 120 } else { 30 }))
         .pool_max_idle_per_host(2)
         .redirect(reqwest::redirect::Policy::none())
         .no_proxy();

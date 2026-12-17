@@ -60,20 +60,47 @@ return view.extend({
         domains.textvalue = function(id) {
             return this.map.data.get('xray-router', id, 'match_all') === '1' ? 'any' : (this.cfgvalue(id) ? domainText.call(this, id) : '—');
         };
-        const server = section.option(form.Value, 'upstream', _('DNS 上游'));
-        server.placeholder = _('留空使用本机 DNS');
-        for (const url of ['https://8.8.8.8/dns-query', 'https://1.1.1.1/dns-query',
-            'https://doh.360.cn/dns-query', 'https://dns.alidns.com/dns-query', 'https://doh.pub/dns-query'])
-            server.value(url);
-        server.validate = (id, value) => rules.upstream(value, map.data.get('xray-router', 'main', 'dns_port') || 1053);
-        server.rmempty = true;
-        const writeServer = server.write;
-        server.write = function(id, value) {
-            if (/^(?:\d+\.\d+\.\d+\.\d+|\[[^\]]+\]):\d+$/.test(value))
-                value = 'udp://' + value;
-            return writeServer.call(this, id, value);
+        const presets = new Set([
+            'https://223.5.5.5/dns-query',
+            'https://doh.pub/dns-query',
+            'https://doh.360.cn/dns-query',
+            'https://1.1.1.1/dns-query',
+            'https://8.8.8.8/dns-query'
+        ]);
+        const server = section.option(form.ListValue, 'upstream', _('主 DNS'));
+        const backup = section.option(form.ListValue, 'backup_upstream', _('备用 DNS'),
+            _('请选择与主 DNS 不同的服务商，留空则只使用主 DNS。'));
+        for (const option of [server, backup]) {
+            option.rmempty = true;
+            option.value('', option === server ? 'local' : '—');
+            for (const url of presets) option.value(url, url);
+        }
+        server.validate = (id, value) => !value || presets.has(value) || _('请选择有效的 DNS 上游');
+        server.modalonly = true;
+        backup.modalonly = true;
+        backup.depends({path:'block','!reverse':true});
+        // GridSection clones fields into the dialog. Read its live values, not the table.
+        server.onchange = function(ev, id) {
+            this.map.lookupOption('backup_upstream', id)?.[0].triggerValidation(id);
         };
-        server.textvalue = function(id) { return this.cfgvalue(id) || '—'; };
+        backup.validate = function(id, value) {
+            const second = String(value || '').trim();
+            if (!second) return true;
+            const primary = this.section.children.find(option => option.option === 'upstream');
+            const first = String(primary.formvalue(id) ?? primary.cfgvalue(id) ?? '').trim();
+            if (!first || first === 'localhost' || second === 'localhost')
+                return _('双 DNS 需要填写两个明确的上游地址');
+            if (first === second) return _('备用 DNS 与主 DNS 不能相同');
+            return primary.validate(id, second);
+        };
+        const mode = section.option(form.ListValue, 'dns_mode', _('双 DNS 策略'),
+            _('智能模式优先使用近期稳定、响应快的上游，响应慢时再请求另一个。主备模式仅在主 DNS 失败或超时后切换。并发模式同时请求两个上游，使用最先返回的有效响应。'));
+        mode.modalonly = true;
+        mode.depends({path:'block','!reverse':true});
+        mode.value('smart', _('智能'));
+        mode.value('failover', _('主备'));
+        mode.value('parallel', _('并发'));
+        mode.default = 'smart';
         const preference = section.option(form.ListValue, 'answer_preference', _('DNS 返回偏好'),
             _('首选类型有地址时，另一类型返回空答案。首选类型没有地址时，照常返回另一类型。'));
         preference.value('default', _('默认'));

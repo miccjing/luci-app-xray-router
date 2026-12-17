@@ -18,6 +18,52 @@ const frontProxyOf = id => uci.get('xray-router', nodeSection(id), 'front_proxy'
 const canUseFrontProxy = protocol => ['vless','vmess','trojan','shadowsocks','socks','http'].includes(protocol);
 const protocols = ['vless', 'vmess', 'trojan', 'shadowsocks', 'socks', 'http', 'wireguard', 'hysteria', 'masque'];
 
+// Both the node table and the member editor use the same selection rules.
+function groupSelector(showOnly = false) {
+	const groups = [];
+	const all = E('input', {type:'checkbox', 'aria-label':_('全选')});
+	const count = E('span', {'aria-live':'polite'});
+	function mark(box, n, total) {
+		box.disabled = total === 0;
+		box.checked = total > 0 && n === total;
+		box.indeterminate = n > 0 && n < total;
+	}
+	function sync() {
+		let selected = 0, total = 0;
+		for (const group of groups) {
+			const n = group.items.filter(input => input.checked).length;
+			mark(group.box, n, group.items.length);
+			if (group.only) group.only.disabled = !group.items.length;
+			group.count.textContent = n + ' / ' + group.items.length;
+			selected += n;
+			total += group.items.length;
+		}
+		mark(all, selected, total);
+		count.textContent = _('已选 %d / %d').format(selected, total);
+	}
+	function change(target, checked, exclusive = false) {
+		for (const group of groups) {
+			if (target && group !== target && !exclusive) continue;
+			for (const input of group.items) input.checked = checked && (!target || group === target);
+		}
+		sync();
+	}
+	all.addEventListener('change', () => change(null, all.checked));
+	function add(name, items) {
+		const box = E('input', {type:'checkbox', 'aria-label':_('选择分组') + ' ' + name});
+		const only = showOnly ? E('button', {type:'button', class:'cbi-button'}, _('只选本组')) : null;
+		const group = {box, only, items, count:E('small', {})};
+		groups.push(group);
+		for (const input of items) input.addEventListener('change', sync);
+		box.addEventListener('change', () => change(group, box.checked));
+		if (only) only.addEventListener('click', () => change(group, true, true));
+		return E('div', {style:'display:flex;align-items:center;flex-wrap:wrap;gap:.65em;padding:.3em 0'}, [
+			box, E('strong', {style:'overflow-wrap:anywhere'}, name), group.count, ...(only ? [only] : [])
+		]);
+	}
+	return {all, count, add, sync};
+}
+
 return view.extend({
 	load() {
 		return Promise.all([list(), uci.load('xray-router'), status().catch(() => ({}))]);
@@ -200,9 +246,22 @@ return view.extend({
 		const memberOptions = entries.filter(n => n.type === 'node').map(n => {
 			const input = E('input', {type:'checkbox', value:n.id});
 			input.checked = entry?.members?.includes(n.id) || false;
-			return {input, label:field(n.label || n.id, input)};
+			return {input, group:n.group || 'default', label:field(n.label || n.id, input)};
 		});
-		const members = E('div', {style:'max-height:16em;overflow:auto'}, memberOptions.map(option => option.label));
+		const picker = groupSelector(true);
+		const byGroup = new Map();
+		for (const option of memberOptions) {
+			if (!byGroup.has(option.group)) byGroup.set(option.group, []);
+			byGroup.get(option.group).push(option);
+		}
+		const rows = [];
+		for (const [name, options] of byGroup)
+			rows.push(picker.add(name, options.map(o => o.input)), ...options.map(o => o.label));
+		picker.sync();
+		const members = E('div', {}, [
+			E('label', {}, [picker.all, ' ', _('全选'), ' ', picker.count]),
+			E('div', {style:'max-height:20em;overflow:auto'}, rows)
+		]);
 		const strategy = E('select', {}, [
 			E('option',{value:'roundRobin'},_('Round robin')),
 			E('option',{value:'random'},_('Random')),
@@ -706,10 +765,8 @@ return view.extend({
 			if (!nodes.length) throw new Error(_('请先勾选要测试的节点'));
 			for (const node of nodes) await runs.get(node)[mode]();
 		};
-		const selectAll = E('input', {type:'checkbox', 'aria-label':_('全选可删除节点')});
-		selectAll.addEventListener('change', () => {
-			for (const input of selection.values()) input.checked = selectAll.checked;
-		});
+		const picker = groupSelector();
+		const selectAll = picker.all;
 		const remove = nodes => {
 			if (!nodes.length) throw new Error(_('请先勾选要删除的节点'));
 			ui.showModal(_('删除节点'), [E('p', {}, _('删除 %d 个选中条目？').format(nodes.length)),
@@ -726,7 +783,9 @@ return view.extend({
 		};
 		const body = [];
 		for (const [name, nodes] of groups) {
-			body.push(E('tr', {class:'tr'}, E('th', {class:'th', colspan:5, scope:'rowgroup'}, name)));
+			if (!nodes.length) continue;
+			const header = E('th', {class:'th', colspan:5, scope:'rowgroup'});
+			body.push(E('tr', {class:'tr'}, header));
 			for (const node of nodes) {
 				const isGroup = node.type === 'group';
 				const active = isGroup ? node.id === data[2].active_group : node.id === data[2].active_node;
@@ -809,7 +868,9 @@ return view.extend({
 					E('td',{class:'td'},isGroup ? _('Xray 负载均衡') : node.protocol || '—'),
 					E('td',{class:'td'},actions)]));
 			}
+			header.appendChild(picker.add(name, nodes.map(node => selection.get(node)).filter(Boolean)));
 		}
+		picker.sync();
 		const map = new form.Map('xray-router');
 		const main = map.section(form.NamedSection,'main','settings');
 		const bootstrapEnabled = main.option(form.Flag, 'bootstrap_enabled', _('启用引导 DNS'),
@@ -823,7 +884,7 @@ return view.extend({
 
 		return E('div',{}, [await map.render(), E('div',{class:'cbi-section'},[
 			this.button(_('添加'), () => this.editor(entries)),
-			this.button(_('Ping'), () => runSelected('ping')),
+			picker.count, ' ', this.button(_('Ping'), () => runSelected('ping')),
 			this.button(_('真实连接'), () => runSelected('connection')),
 			this.button(_('删除'), () => remove(selected().filter(node => node.removable))),
 			this.button(_('Import nodes'), () => {

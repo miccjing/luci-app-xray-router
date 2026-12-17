@@ -2,11 +2,11 @@
 include $(TOPDIR)/rules.mk
 
 PKG_VERSION:=2026.12.1
-PKG_RELEASE:=20
+PKG_RELEASE:=23
 PKG_LICENSE:=Apache-2.0
 
 LUCI_TITLE:=LuCI support for Xray Router
-LUCI_DEPENDS:=+luci-base +jsonfilter +xray-router
+LUCI_DEPENDS:=+luci-base +jsonfilter +xray-router +flock +coreutils-timeout
 LUCI_PKGARCH:=all
 
 define Build/Prepare/luci-app-xray-router

@@ -2,14 +2,14 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=xray-router
 PKG_VERSION:=2026.12.1
-PKG_RELEASE:=17
+PKG_RELEASE:=20
 PKG_LICENSE:=Apache-2.0
 PKG_BUILD_DEPENDS:=rust/host
 ifneq ($(XRAY_ROUTER_PREBUILT),)
 PKG_BUILD_DEPENDS:=
 endif
 PKG_BUILD_PARALLEL:=1
-XRAY_ROUTER_RUSTUP_BIN?=$(HOME)/.cargo/bin
+XRAY_ROUTER_RUSTUP_BIN?=$(if $(wildcard $(DL_DIR)/xray-nightly/toolchain/bin/bpf-linker),$(DL_DIR)/xray-nightly/toolchain/bin,$(HOME)/.cargo/bin)
 XRAY_ROUTER_EBPF_OBJECT?=$(PKG_BUILD_DIR)/ebpf-target/bpfel-unknown-none/release/xray-router-ebpf
 
 include $(INCLUDE_DIR)/package.mk
@@ -19,7 +19,7 @@ define Package/xray-router
   SECTION:=net
   CATEGORY:=Network
   TITLE:=Xray Router transparent proxy manager
-  DEPENDS:=+xray-rust +uci +firewall4 +xray-router-geodata $(if $(filter 1,$(XRAY_ROUTER_E5_BUILTIN_KERNEL)),,+kmod-tun +kmod-sched-core +kmod-sched-bpf)
+  DEPENDS:=+xray-rust +curl +ca-bundle +uci +firewall4 +xray-router-geodata $(if $(filter 1,$(XRAY_ROUTER_E5_BUILTIN_KERNEL)),,+kmod-tun +kmod-sched-core +kmod-sched-bpf)
 endef
 
 define Package/xray-router/conffiles
@@ -50,7 +50,7 @@ endef
 ifeq ($(origin XRAY_ROUTER_EBPF_OBJECT),file)
 define Build/Compile/eBPF
 	test -x "$(XRAY_ROUTER_RUSTUP_BIN)/cargo" && test -x "$(XRAY_ROUTER_RUSTUP_BIN)/bpf-linker"
-	cd $(PKG_BUILD_DIR)/ebpf && env -u RUSTFLAGS -u CARGO_ENCODED_RUSTFLAGS RUSTC="$(XRAY_ROUTER_RUSTUP_BIN)/rustc" PATH="$(XRAY_ROUTER_RUSTUP_BIN):/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" $(if $(XRAY_ROUTER_EBPF_TOOLCHAIN),RUSTUP_TOOLCHAIN="$(XRAY_ROUTER_EBPF_TOOLCHAIN)") CARGO_TARGET_BPFEL_UNKNOWN_NONE_LINKER="$(XRAY_ROUTER_RUSTUP_BIN)/bpf-linker" "$(XRAY_ROUTER_RUSTUP_BIN)/cargo" build --locked --release -Z build-std=core --target bpfel-unknown-none --target-dir "$(PKG_BUILD_DIR)/ebpf-target"
+	cd $(PKG_BUILD_DIR)/ebpf && env -u RUSTFLAGS -u CARGO_ENCODED_RUSTFLAGS CARGO_HOME="$(DL_DIR)/cargo" RUSTC="$(XRAY_ROUTER_RUSTUP_BIN)/rustc" PATH="$(XRAY_ROUTER_RUSTUP_BIN):/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" $(if $(XRAY_ROUTER_EBPF_TOOLCHAIN),RUSTUP_TOOLCHAIN="$(XRAY_ROUTER_EBPF_TOOLCHAIN)") CARGO_TARGET_BPFEL_UNKNOWN_NONE_LINKER="$(XRAY_ROUTER_RUSTUP_BIN)/bpf-linker" "$(XRAY_ROUTER_RUSTUP_BIN)/cargo" build --locked --release -Z build-std=core --target bpfel-unknown-none --target-dir "$(PKG_BUILD_DIR)/ebpf-target"
 endef
 Hooks/Compile/Post += Build/Compile/eBPF
 endif
